@@ -3,7 +3,7 @@
 Run only the parts whose trigger holds. No trigger → skip, and write nothing about it on the board.
 
 ## Final review — 2+ parts wrote code
-Once parts are merged, add a `final` integration part to the board so the package name matches a board part. Run `review_package.js <job dir> final <start> HEAD`. The vendor that wrote less reviews Global constraints, Review focus and the `polish` items in `review-final.json`. Findings → one Codex fix brief with the whole list and one scoped Claude re-review (`final-2`). What remains goes to the user with a Ruling. If the integration part writes no code, note the final review result on the board and close the part with `--no-code`.
+Once parts are merged, add a `final` integration part to the board so the package name matches a board part. Run `review_package.js <job dir> final <start> HEAD`. The vendor that wrote less reviews Global constraints, Review focus and the `polish` items in `review-final.json`. Gate it like any review: `node "${CLAUDE_SKILL_DIR}/check_verdict.js" <job dir>/review-final.json` (exit 1 = REVISE with the findings); never read the verdict by eye. Findings → one Codex fix brief with the whole list and one scoped Claude re-review (`final-2`). What remains goes to the user with a Ruling. If the integration part writes no code, note the final review result on the board and close the part with `--no-code`.
 
 ## Smoke and present — the job changed something the user opens or runs
 A screen, a page, a game scene, a CLI, a document or deck. A refactor, a config change or a library with tests has nothing to present: skip both and delete the board's Close section.
