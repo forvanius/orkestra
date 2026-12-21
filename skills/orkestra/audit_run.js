@@ -11,6 +11,7 @@
 const fs = require('fs'), path = require('path'), os = require('os');
 const { encodeProjectDir, projectDirFor, latestSessions, sum } = require('./usage_sum.js');
 const { LIMIT: CTX_GROWTH_LIMIT, BOOT_CALLS } = require('../../hooks/handoff_guard.js');   // rule 1, same line as the hook
+const { extract: extractVerdict, check: checkVerdict } = require('./check_verdict.js');
 
 const MAX_PARALLEL_CLAUDE = 3;     // rule 6
 // Token-shaped values only, so source code that merely names SECRET or holds a regex isn't flagged.
@@ -252,24 +253,54 @@ function sameVendorReasonOnBoard(paths, missing) {
   return null;
 }
 
-// How many parts the board's lane matrix marks as code (domain code/debug/data); null when no board says.
-function codePartsOnBoard(paths) {
+// Count the board's lane-matrix rows whose `column` cell matches `value`; null when no board has a lane matrix.
+function laneCount(paths, column, value) {
   let best = null;
   for (const p of paths) {
     let text; try { text = fs.readFileSync(p, 'utf8'); } catch { continue; }
     const lines = text.split(/\r?\n/), cellsOf = l => l.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim().toLowerCase());
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i].trim().startsWith('|')) continue;
-      const head = cellsOf(lines[i]), d = head.findIndex(h => /^(domain|alan)/.test(h));
+      const head = cellsOf(lines[i]), d = head.findIndex(h => column.test(h));
       if (d < 0 || !head.some(h => /^(write surface|yazma)/.test(h))) continue;
       let n = 0;
-      for (let j = i + 2; j < lines.length && lines[j].trim().startsWith('|'); j++) if (/^(code|kod|debug|data|veri)\b/.test(cellsOf(lines[j])[d] || '')) n++;
+      for (let j = i + 2; j < lines.length && lines[j].trim().startsWith('|'); j++) if (value.test(cellsOf(lines[j])[d] || '')) n++;
       best = Math.max(best || 0, n);
       break;
     }
   }
   return best;
 }
+// How many parts the board's lane matrix marks as code (domain code/debug/data); null when no board says.
+const codePartsOnBoard = paths => laneCount(paths, /^(domain|alan)/, /^(code|kod|debug|data|veri)\b/);
+// How many parts the lane matrix marks high risk; null when no board says.
+const highRiskPartsOnBoard = paths => laneCount(paths, /^(risk)/, /^(high|yüksek|yuksek)\b/);
+
+// What each reviewer vendor found: the review-*.json files next to the boards, a Codex review being one a
+// Codex reviewer call wrote with -o, every other one a Claude review. Answers "does the Sonnet reviewer
+// catch as many real bugs as Codex?" from real runs; null when no review file is found.
+function reviewYield(boards, codexOuts) {
+  const out = { codex: { reviews: 0, revise: 0, blockers: 0 }, claude: { reviews: 0, revise: 0, blockers: 0 } };
+  const seen = new Set();
+  for (const b of boards) {
+    const dir = path.dirname(b);
+    let names; try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const n of names.filter(n => /^review-.+\.json$/i.test(n))) {
+      const f = path.join(dir, n); if (seen.has(f)) continue; seen.add(f);
+      let v; try { v = extractVerdict(fs.readFileSync(f, 'utf8')); } catch { continue; }
+      if (!v || !v.verdict) continue;
+      const r = checkVerdict(v), y = out[codexOuts.has(n.toLowerCase()) ? 'codex' : 'claude'];
+      y.reviews++;
+      if (r.final === 'REVISE') y.revise++;
+      y.blockers += Array.isArray(v.blockers) ? v.blockers.length : 0;
+    }
+  }
+  return out.codex.reviews + out.claude.reviews ? out : null;
+}
+
+// Consultation and discovery are planning steps. They pay off on big, ambiguous or risky jobs; on a plain
+// 3–4 part job they cost more conductor calls than they save, so they trigger only here.
+const PLAN_STEP_PARTS = 5;
 
 // Codex's own session files hold what background runs hide from Claude transcripts: model, effort,
 // tokens and the plan's quota. Matched by time window only, so other Codex work in that window counts too.
@@ -335,7 +366,7 @@ function audit(proj, ids, opts = {}) {
   const notices = { counts: new Map(), completed: new Set(), skipped: 0 };
   const seenResponses = new Set(), seenWakeUsage = new Set(), seenNotices = new Set();
   let unguarded = 0, handoffChecks = 0, handoffsSaid = 0, finalReviews = 0;
-  const boardPaths = new Set();
+  const boardPaths = new Set(), codexReviewOuts = new Set();
 
   // One Codex call, whether the conductor or a section lead started it.
   const noteCodex = (u, cmd, results, done) => {
@@ -351,7 +382,7 @@ function audit(proj, ids, opts = {}) {
     c.background = isBg(u);
     facts.codex.push(c);
     if (!/guarded\.js/.test(cmd)) unguarded++;
-    if (c.role === 'reviewer') { reviews++; if (/review-final/.test(cmd)) finalReviews++; }
+    if (c.role === 'reviewer') { reviews++; if (/review-final/.test(cmd)) finalReviews++; const o = cmd.match(/(?:^|\s)-o\s+("[^"]+"|'[^']+'|\S+)/); if (o) codexReviewOuts.add(path.basename(o[1].replace(/^["']|["']$/g, '').replace(/\\/g, '/')).toLowerCase()); }
     if (c.role === 'consult') consultsCodex++;
     if (c.role === 'research') research++;
     if (!c.model) add('FAIL', 'codex-model', `codex ${c.role} call without -m`);
@@ -473,11 +504,14 @@ function audit(proj, ids, opts = {}) {
   const codexOnlyWhy = sameVendorReasonOnBoard([...boardPaths], 'claude'), claudeOnlyWhy = sameVendorReasonOnBoard([...boardPaths], 'codex');
   facts.sameVendorReason = claudeOnlyWhy || codexOnlyWhy;
   if (writes >= 2 && reviews && !claudeReviews && !codexOnlyWhy) add('WARN', 'routing', `all ${reviews} reviews of Codex-written code came from Codex — the reviewer should be from the other vendor (orkestra:reviewer)`);
-  if (writes + workers >= 3 && !consultSkipped && !(consultsCodex && consultsClaude)) add('WARN', 'consult', consultsCodex || consultsClaude
+  // Planning steps are asked of big jobs (5+ parts), jobs with a design note, and jobs with a high-risk part.
+  const highRisk = highRiskPartsOnBoard([...boardPaths]) || 0, parts = writes + workers;
+  const planWhy = parts >= PLAN_STEP_PARTS ? `${parts} parts were written` : designNote && parts ? `the job had a design note` : highRisk && parts ? `the job had ${highRisk} high-risk part(s)` : null;
+  if (planWhy && !consultSkipped && !(consultsCodex && consultsClaude)) add('WARN', 'consult', consultsCodex || consultsClaude
     ? `the plan was consulted with only one advisor (${consultsCodex ? 'Codex' : 'Claude'}) — two vendors, neither seeing the other`
-    : `${writes + workers} parts were written without consulting advisors and no skip reason is on the board`);
-  if (writes + workers >= 3 && !discoverySkipped && !research) add('WARN', 'discovery',
-    `${writes + workers} parts were written without a discovery run (researcher or Codex --search) and no "Discovery: skipped — <reason>" on the board`);
+    : `${planWhy} without consulting advisors and no skip reason is on the board`);
+  if (planWhy && !discoverySkipped && !research) add('WARN', 'discovery',
+    `${planWhy} without a discovery run (researcher or Codex --search) and no "Discovery: skipped — <reason>" on the board`);
   // The rule is "2+ parts wrote code": when the board's lane matrix says which parts are code, count those.
   const codeParts = codePartsOnBoard([...boardPaths]), written = codeParts == null ? writes + workers : codeParts;
   if (written >= 2 && !finalReviews) add('WARN', 'final-review', `${written} ${codeParts == null ? 'parts were written' : 'parts wrote code'} but no final review looked at how they fit together`);
@@ -509,6 +543,7 @@ function audit(proj, ids, opts = {}) {
   facts.reviews = reviews; facts.claudeReviews = claudeReviews; facts.gates = gates; facts.revisesGated = revises; facts.maxParallelClaude = par;
   facts.boardWrites = boardWrites; facts.boardChecks = boardChecks; facts.heavyRuns = heavy; facts.heavyNormal = heavyNormal; facts.designNote = designNote; facts.polls = polls;
   facts.codexTokens = facts.codex.reduce((a, c) => a + (c.tokens || 0), 0);
+  facts.reviewYield = reviewYield([...boardPaths], codexReviewOuts);
   return { facts, findings: F };
 }
 
@@ -527,6 +562,8 @@ function render({ facts: f, findings }) {
   L.push(``, `## Claude subagents (max ${f.maxParallelClaude} in parallel; ${f.claudeReviews} Claude reviews)`);
   for (const s of f.subagents) L.push(`- ${s.description} [${s.type}] ${s.model} · ${s.calls} calls · ${s.readsM} M · ${s.minutes} min${s.runs > 1 ? ` in ${s.runs} runs, longest ${s.longestRun}` : ''}`);
   L.push(``, `## Process`, `- plan consults: Codex ${f.consults.codex}, Claude ${f.consults.claude}${f.consults.skipped ? ' (skipped with a reason)' : ''} · discovery runs ${f.discovery.runs}${f.discovery.skipped ? ' (skipped with a reason)' : ''} · section leads ${f.sectionLeads} · unguarded Codex runs ${f.unguarded} · reviews ${f.reviews} · gated ${f.gates} · REVISE via gate ${f.revisesGated} · board writes ${f.boardWrites} · board checks ${f.boardChecks} · design note ${f.designNote ? 'yes' : 'no'} · log polls ${f.polls} · smoke runs ${f.heavyRuns} (normal priority ${f.heavyNormal})`, ``);
+  const y = f.reviewYield;
+  if (y) L.push(`## Review yield (review files next to the board)`, ...['codex', 'claude'].map(k => `- ${k === 'codex' ? 'Codex' : 'Claude'} reviews ${y[k].reviews} · REVISE ${y[k].revise} · blockers ${y[k].blockers}`), ``);
   L.push(`## Findings`);
   if (!findings.length) L.push('- none');
   for (const x of ['FAIL', 'WARN', 'INFO']) for (const y of findings.filter(z => z.level === x)) L.push(`- **${x}** [${y.rule}] ${y.msg}`);

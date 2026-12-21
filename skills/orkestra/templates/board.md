@@ -7,7 +7,7 @@ A new session reads this file first, then only the reports of open parts.
 - Mode:
 `auto` = run to the end, stop only for decisions that change design direction. `checkpoints` = the user approves the plan; after each merged part, 2–3 lines of progress and the open decisions, then wait. `ask` = ask at every decision. A one-word reply ("go on") answers that question only; only the user changes the mode.
 
-## Research (design note or 3+ parts depending on anything outside the repo — before the design note)
+## Research (design note, 5+ parts or a high-risk part, depending on anything outside the repo — before the design note)
 - Discovery:
 - Summary:
 - Decision:
@@ -41,7 +41,7 @@ Discovery: `ran (research.txt[, research-codex.txt])` or `skipped — <reason>`.
 
 Domain is code, design, debug, docs, data or research; design parts go to `orkestra:designer` (concept / spec / visual-check), research to `orkestra:researcher` (result: `research.txt` next to this board). Risk is low, medium or high; Haiku and the light Codex model take low-risk parts only.
 
-## Consultation (design note, 3+ parts or critical work — before any brief)
+## Consultation (design note, 5+ parts or a high-risk part — before any brief)
 - Consultation skipped (reason):
 
 | Advisor | Point | Decision (accept/reject) | Why |

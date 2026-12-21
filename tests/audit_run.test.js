@@ -65,7 +65,7 @@ test('maxOverlap counts concurrent intervals', () => {
 test('a clean run has no FAIL or WARN', () => {
   const proj = fixture([
     asst(0, 50_000),
-    use(1, 'b1', 'Write', { file_path: 'C:/s/job/board.md', content: '## Design note\n- Goal: x' }),
+    use(1, 'b1', 'Write', { file_path: 'C:/s/job/board.md', content: '## Research\n- Discovery: skipped — internal change, no outside dependency\n## Design note\n- Goal: x\n## Consultation\n- Consultation skipped (reason): one part, the user wrote the approach\n' }),
     use(2, 'w1', 'Bash', { command: `node guarded.js codex --minutes 25 -- codex exec -m gpt-x ${W}` }), res(12, 'w1', 'done\ntokens used\n148.000'),
     use(13, 'v1', 'Agent', { description: 'verify part A', subagent_type: 'orkestra:verifier' }),
     use(20, 'r1', 'Bash', { command: `node "C:/p/guarded.js" codex --minutes 25 -- codex exec -m gpt-x ${R}` }), res(25, 'r1', 'tokens used\n108.000'),
@@ -252,16 +252,16 @@ test('Codex tokens, models and quota come from Codex\'s own files, inside the wi
   assert.strictEqual(audit(proj, ['s1'], {}).facts.codexRollouts, undefined);
 });
 
-test('plan consultation: 3+ parts need both advisors or a written skip reason', () => {
+test('plan consultation: 5+ parts need both advisors or a written skip reason', () => {
   const w = i => [use(i, 'w' + i, 'Bash', { command: `codex exec -m gpt-x ${W}` }), res(i + 1, 'w' + i, 'ok')];
-  const parts = [...w(1), ...w(3), ...w(5)];
+  const parts = [...w(1), ...w(3), ...w(5), ...w(7), ...w(9)];
   const codex = use(10, 'c1', 'Bash', { command: 'codex exec -m gpt-x -c model_reasoning_effort=medium -s read-only -o s/consult-codex.md - < consult.txt' });
   const claude = use(11, 'c2', 'Agent', { description: 'advise', subagent_type: 'orkestra:advisor' });
   const board = content => use(0, 'b' + content.length, 'Write', { file_path: 'C:/s/job/board.md', content });
   const warns = lines => audit(fixture(lines), ['s1'], { codexModel: 'gpt-x' }).findings.filter(f => f.rule === 'consult');
 
   assert.strictEqual(parseCodex(codex.message.content[0].input.command).role, 'consult');
-  assert.match(warns(parts)[0].msg, /3 parts .*without consulting/);
+  assert.match(warns(parts)[0].msg, /5 parts .*without consulting/);
   assert.match(warns([...parts, codex])[0].msg, /only one advisor \(Codex\)/);
   assert.match(warns([...parts, claude])[0].msg, /only one advisor \(Claude\)/);
   assert.deepStrictEqual(warns([...parts, codex, claude]), []);
@@ -273,16 +273,16 @@ test('plan consultation: 3+ parts need both advisors or a written skip reason', 
   assert.strictEqual(facts.reviews, 0);                                                                         // a consult is not a code review
 });
 
-test('discovery: 3+ parts need a researcher, a Codex --search run or a written skip reason', () => {
+test('discovery: 5+ parts need a researcher, a Codex --search run or a written skip reason', () => {
   const w = i => [use(i, 'w' + i, 'Bash', { command: `codex exec -m gpt-x ${W}` }), res(i + 1, 'w' + i, 'ok')];
-  const parts = [...w(1), ...w(3), ...w(5)];
+  const parts = [...w(1), ...w(3), ...w(5), ...w(7), ...w(9)];
   const search = use(10, 'r1', 'Bash', { command: 'node guarded.js codex --minutes 25 -- codex --search exec -m gpt-x -c model_reasoning_effort=medium -s read-only - < research.txt' });
   const claude = use(11, 'r2', 'Agent', { description: 'discovery', subagent_type: 'orkestra:researcher' });
   const board = content => use(0, 'b' + content.length, 'Write', { file_path: 'C:/s/job/board.md', content });
   const warns = lines => audit(fixture(lines), ['s1'], { codexModel: 'gpt-x' }).findings.filter(f => f.rule === 'discovery');
 
   assert.strictEqual(parseCodex(search.message.content[0].input.command).role, 'research');
-  assert.match(warns(parts)[0].msg, /3 parts .*without a discovery run/);
+  assert.match(warns(parts)[0].msg, /5 parts .*without a discovery run/);
   assert.deepStrictEqual(warns([...parts, search]), []);
   assert.deepStrictEqual(warns([...parts, claude]), []);
   assert.deepStrictEqual(warns([board('- Discovery skipped (reason): internal refactor, no outside dependency\n'), ...parts]), []);
@@ -303,6 +303,22 @@ test('discovery: 3+ parts need a researcher, a Codex --search run or a written s
   assert.strictEqual(warns([...parts, late]).length, 1);
   const lateFindings = audit(fixture([...parts, late]), ['s1'], { codexModel: 'gpt-x' }).findings.filter(f => f.rule === 'codex-search');
   assert.match(lateFindings[0].msg, /--search` after `exec`/);
+});
+
+test('planning steps: a 3-part job is asked only with a design note or a high-risk part', () => {
+  const w = i => [use(i, 'w' + i, 'Bash', { command: `codex exec -m gpt-x ${W}` }), res(i + 1, 'w' + i, 'ok')];
+  const parts = [...w(1), ...w(3), ...w(5)];
+  const rules = lines => audit(fixture(lines), ['s1'], { codexModel: 'gpt-x' }).findings.filter(f => f.rule === 'consult' || f.rule === 'discovery').map(f => f.rule).sort();
+  assert.deepStrictEqual(rules(parts), []);                                                                     // a plain 3-part job
+  const note = use(0, 'bn', 'Write', { file_path: 'C:/s/job/board.md', content: '- Goal: offline reading\n' });
+  assert.deepStrictEqual(rules([note, ...parts]), ['consult', 'discovery']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ork-risk-')), b = path.join(dir, 'board.md').split(path.sep).join('/');
+  fs.writeFileSync(b, '| Part | parallel? | write surface | domain | risk |\n|---|---|---|---|---|\n| A | yes | x | code | high |\n| B | yes | y | code | low |\n');
+  const risky = use(0, 'br', 'Edit', { file_path: b, old_string: 'x', new_string: 'x' });
+  const found = audit(fixture([risky, ...parts]), ['s1'], { codexModel: 'gpt-x' }).findings.filter(f => f.rule === 'consult');
+  assert.match(found[0].msg, /1 high-risk part/);
+  fs.writeFileSync(b, '| Part | parallel? | write surface | domain | risk |\n|---|---|---|---|---|\n| A | yes | x | code | low |\n');
+  assert.deepStrictEqual(rules([risky, ...parts]), []);
 });
 
 test('hierarchy is audited: a section lead\'s Codex runs count, one review covers its section', () => {
@@ -522,4 +538,23 @@ test('repeat_notices counts interim notices by task, including queued notices, o
   assert.match(render(result), /skipped 1 task notification\(s\) without a task id/);
   const below = audit(fixture(entries.filter(e => e.timestamp !== T(5))), ['s1'], {});
   assert.ok(!below.findings.some(f => f.rule === 'repeat_notices' && f.level === 'WARN'));
+});
+
+test('review yield: each vendor\'s reviews, REVISEs and blockers, from the review files next to the board', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ork-yield-')), b = path.join(dir, 'board.md').split(path.sep).join('/');
+  fs.writeFileSync(b, '# Board\n');
+  const v = (verdict, blockers) => JSON.stringify({ verdict, blockers, polish: [], goodhart: [], spec: { missing: [], extra: [] }, cannot_verify: [] });
+  fs.writeFileSync(path.join(dir, 'review-A.json'), v('REVISE', ['x.js:3 wrong total', 'x.js:9 crash on empty']));   // Codex, by its -o
+  fs.writeFileSync(path.join(dir, 'review-B.json'), v('APPROVE', []));                                               // Claude reviewer
+  fs.writeFileSync(path.join(dir, 'review-C.json'), v('APPROVE', ['y.js:1 off by one']));                            // a blocker forces REVISE
+  fs.writeFileSync(path.join(dir, 'review-D.json'), 'not json');                                                     // ignored
+  const proj = fixture([
+    use(1, 'b1', 'Edit', { file_path: b, old_string: 'x', new_string: 'y' }),
+    use(2, 'r1', 'Bash', { command: `node guarded.js codex -- codex exec -m gpt-x -c model_reasoning_effort=medium -s read-only --output-schema review-schema.json -o "${dir.replace(/\//g, '\\')}\\review-A.json" - < review.txt` }),
+    use(3, 'r2', 'Agent', { description: 'review B', subagent_type: 'orkestra:reviewer' }),
+  ]);
+  const a = audit(proj, ['s1'], { codexModel: 'gpt-x' });
+  assert.deepStrictEqual(a.facts.reviewYield, { codex: { reviews: 1, revise: 1, blockers: 2 }, claude: { reviews: 2, revise: 1, blockers: 1 } });
+  assert.match(render(a), /Codex reviews 1 · REVISE 1 · blockers 2/);
+  assert.strictEqual(audit(fixture([use(1, 'w', 'Bash', { command: 'ls' })]), ['s1'], {}).facts.reviewYield, null);
 });

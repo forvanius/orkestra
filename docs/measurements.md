@@ -50,7 +50,7 @@ every call re-reads the whole context.
 ## Not yet measured
 - Adapted from ECC: machine-checkable acceptance + FORBIDDEN list (anti-Goodhart), evidence-backed VERDICT (`checks`/`skipped`), lane matrix, board file, REVISE ceiling, double review for critical work.
 - Adapted from superpowers: brief-compliance review (`spec.missing/extra`, separate from code quality) and an approved design note for ambiguous jobs.
-- 0.2.0: whether `orkestra:reviewer` (Sonnet) finds as many real bugs as Codex reviews did, and how many parts fit in a session under the new limit.
+- 0.2.0: whether `orkestra:reviewer` (Sonnet) finds as many real bugs as Codex reviews did, and how many parts fit in a session under the new limit. Since 0.6.5 `audit_run.js` prints each vendor's reviews, REVISEs and blockers ("Review yield"); a blocker is a reviewer's claim, so count how many turned out real.
 - 0.4.0, adapted from superpowers 7.0.2: a board in the repo, a final whole-job review, scoped re-reviews from a diff file, `cannot_verify`, Rulings, interfaces in briefs. Measure what final reviews find that per-part reviews missed, and what scoped re-reviews save.
 - 0.5.0, from the user's own working split (Codex for the look, Claude for structure): a researcher role, the look of user-facing parts routed to Codex, a smoke run and a presentation at close — each only on its trigger. Not run on a real job yet. Measure how often each trigger fires, what the smoke run catches that part tests missed, and whether `present.md` shortens the user's closing check.
 - 0.3.1: balance between cost and quality (risk before cost in routing, a handoff quality check, decision reads). Measure how much rework a new session needs after a handoff and whether risky parts still came back REVISE.

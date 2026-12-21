@@ -1,9 +1,9 @@
-# Discovery — read before Plan on a job with a design note or 3+ parts
+# Discovery — read before Plan on a job with a design note, 5+ parts or a high-risk part
 
 A plan built on a stale fact, or a part that rebuilds what a maintained library already does, costs a whole part. Discovery answers before the plan is fixed: is it already done, how do others do it, what is current, what fits this project.
 
 ## Trigger
-- Runs when the job needs a design note or has 3+ parts, **and** the plan depends on something outside the repo: a library, service, API or platform, or a feature comparable products already have.
+- Runs when the job needs a design note, has 5+ parts or a high-risk part, **and** the plan depends on something outside the repo: a library, service, API or platform, or a feature comparable products already have.
 - Skip only with a reason on the board: `- Discovery: skipped — <why>` (e.g. "internal refactor, no outside dependency"). When it ran: `- Discovery: ran (research.txt[, research-codex.txt])`. A bug fix or a narrow change skips without a line.
 - A single outside fact on a smaller job keeps the short form: one researcher, ≤5 questions, `MODE: facts`.
 
