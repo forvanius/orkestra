@@ -14,6 +14,7 @@
 // cherry-pick with the same patch), or say `none` with `review=skip: <reason>` for a no-code part.
 // A review forced to REVISE by spec.extra alone passes when the evidence holds `accepted-extra=<reason>`
 // (close_part.js --accept-extra writes it); it is printed so the conductor tells the user.
+// `accepted-scope=<reason>` (close_part.js --accept-scope) is printed the same way.
 // Exit: 0 = ok, 1 = a part lacks a passing review or its merged commit is not on HEAD,
 // 2 = no board, no parts table or not a git repo.
 // Turkish boards work too: Parça / durum / kanıt, `birleşti`, `inceleme=`.
@@ -59,6 +60,8 @@ function reviewFiles(row, dir) {
 
 // The conductor's recorded reason for keeping what a reviewer listed under spec.extra (nothing else).
 const acceptedExtra = evidence => { const m = evidence.match(/accepted-extra\s*=\s*(?!=)([^|]*?)\s*(?=\bchecked=|$)/i); return m && m[1].trim() ? m[1].trim() : null; };
+// The recorded reason for merging what scope_check.js found (files outside the surface, deleted tests, generated files).
+const acceptedScope = evidence => { const m = evidence.match(/accepted-scope\s*=\s*(?!=)([^|]*?)\s*(?=\baccepted-extra=|\bchecked=|$)/i); return m && m[1].trim() ? m[1].trim() : null; };
 
 function reviewOf(row, dir) {
   const m = row.evidence.match(REVIEW_RE);
@@ -161,6 +164,8 @@ function boardCheck(boardFile, mergePart, repo = null, text = null, focus = null
     else if (row.part === mergePart && HIGH_RISK.test(risk[row.part] || '') && (r.skip || r.count < 2)) errors.push(`part ${row.part} is high risk: it needs two passing reviews (review=a.json+b.json), has ${r.skip ? "a skip" : r.count}`);
     else if (r.skip) skips.push(`part ${row.part}: review skipped — ${r.skip}`);
     else if (r.accepted) skips.push(`part ${row.part}: reviewer's spec.extra kept — ${r.accepted}`);
+    const scope = acceptedScope(row.evidence);
+    if (r.ok && scope) skips.push(`part ${row.part}: scope findings kept — ${scope}`);
     if (MERGED.test(row.state)) { const e = mergedCommitError(repo, row); if (e) errors.push(`part ${row.part}: ${e}`); }
   }
   return { code: errors.length ? 1 : 0, errors, skips, ...(others.length ? { others } : {}) };

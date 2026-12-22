@@ -46,7 +46,7 @@ function laneMatrix(text) {
     const rows = [];
     for (let j = i + 2; j < lines.length && lines[j].trim().startsWith('|'); j++) {
       const r = cells(lines[j]), m = (r[c.parallel] || '').match(/(?:after|sonra)\s*:?\s*(.+)$/i);
-      rows.push({ part: r[c.part] || '', after: m ? m[1].split(/[,;\s]+/).filter(Boolean) : [], surface: writePaths(r[c.surface] || ''),
+      rows.push({ part: r[c.part] || '', after: m ? m[1].split(/[,;\s]+/).filter(Boolean) : [], surface: writePaths(r[c.surface] || ''), surfaceText: r[c.surface] || '',
         risk: c.risk >= 0 ? r[c.risk] || '' : null, model: c.model >= 0 ? r[c.model] || '' : '' });
     }
     return rows;
@@ -143,4 +143,4 @@ if (require.main === module) {
   process.exit(code);
 }
 
-module.exports = { plan, laneMatrix, overlap, workingMode };
+module.exports = { plan, laneMatrix, overlap, workingMode, normalize };

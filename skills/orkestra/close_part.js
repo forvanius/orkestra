@@ -15,6 +15,9 @@
 // --accept-extra "<reason>"  keep what the reviewer listed under spec.extra (and nothing else forced the
 //           REVISE): written to the evidence as accepted-extra=<reason>; tell the user. Blockers, goodhart,
 //           spec.missing or a REVISE verdict are never accepted this way.
+// --accept-scope "<reason>"  merge although scope_check.js found files outside the part's write surface, deleted
+//           test files or generated files (else exit 1, verdict OUT_OF_SCOPE): written to the evidence as
+//           accepted-scope=<reason>; tell the user. It is asked on every close, never taken from the board.
 // Another merged part with a review problem (say, merged by hand) does not hold this close: it is returned
 // as other_parts for the conductor to fix. Its commits must still be on HEAD.
 // --commit  the part's commits, oldest first (default: the part's commit cell). Commits already on
@@ -24,6 +27,7 @@
 const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
 const { extract, check } = require('./check_verdict.js');
 const { locateTable, cells, boardCheck, onHead, mergedCommitError, git, reviewFiles } = require('./board_check.js');
+const { scopeCheck, hasFindings } = require('./scope_check.js');
 
 const setRow = (lines, row, changes) => {
   const r = cells(lines[row.line]);
@@ -59,7 +63,7 @@ function checkBinding(board, part, files, shas, repo) {
   const dirs = f => [...new Set([path.dirname(f), path.dirname(path.resolve(board))])];
   const readRange = f => { try { const r = JSON.parse(fs.readFileSync(f, 'utf8')); return r && r.base && r.head ? r : null; } catch { return null; } };
   const given = shas.map(full), errors = [];
-  let merge = null, chainOf = [];
+  let merge = null, chainOf = [], span = null;
   for (const file of files) {
     const name = path.basename(file), m = name.match(/^review-(.+)\.json$/);
     if (!m) { errors.push(name + ': name it review-<name>.json so it pairs with diff-<name>.range.json'); continue; }
@@ -88,13 +92,21 @@ function checkBinding(board, part, files, shas, repo) {
     const base = first ? first.base : range.base;
     const want = git(repo, ['rev-list', '--reverse', '--no-merges', base + '..' + range.head]).stdout.trim().split('\n').filter(Boolean);
     const list = given.length === 1 && given[0] === range.head ? want : given;
-    if (list.join() === want.join()) { merge = merge || list; continue; }
+    if (list.join() === want.join()) { merge = merge || list; span = span || { base, head: range.head }; continue; }
     const short = x => (x || '?').slice(0, 9);
     for (const [i, g] of given.entries()) if (!want.includes(g)) errors.push('commit ' + shas[i] + ' is not in what ' + name + ' reviewed' + (g === given[given.length - 1] ? ': review the new commits first' : ''));
     for (const w of want) if (!given.includes(w)) errors.push(name + ' reviewed ' + short(w) + ' as part of the change, but it is not being merged');
     if (!errors.length) errors.push('pass the commits ' + name + ' reviewed in order: ' + want.map(short).join(' '));
   }
-  return errors.length ? { error: { code: 1, out: { ok: false, part, verdict: 'UNREVIEWED', errors } } } : { shas: merge, chain: chainOf };
+  return errors.length ? { error: { code: 1, out: { ok: false, part, verdict: 'UNREVIEWED', errors } } } : { shas: merge, chain: chainOf, span };
+}
+
+// The accepted-scope note sits before accepted-extra= and checked=, whose reasons run to the end of the cell.
+function withScope(evidence, reason) {
+  const ev = evidence.replace(/\s*accepted-scope=.*?(?=\s+(?:chain|accepted-extra|checked)=|$)/, '');
+  if (!reason) return ev;
+  const at = ev.search(/\s+(?:accepted-extra|checked)=/), note = ` accepted-scope=${reason.replace(/[\r\n]+/g, ' ').replace(/\|/g, '/')}`;
+  return at < 0 ? ev + note : ev.slice(0, at) + note + ev.slice(at);
 }
 
 function gateReview(board, part, reviews, checked, chain, record, runs = [], acceptExtra = null) {
@@ -116,11 +128,14 @@ function gateReview(board, part, reviews, checked, chain, record, runs = [], acc
   const rel = rels.join('+'), links = chain.map(f => path.relative(path.dirname(board), f).replace(/\\/g, '/')).join('>');
   const note = (links ? ` chain=${links}` : '') + (kept ? ` accepted-extra=${acceptExtra.replace(/\|/g, '/')}` : '') + (checked ? ` checked=${checked.replace(/\|/g, '/')}` : '');
   record((t, row) => {
-    const ev = row.evidence.replace(/\s*checked=.*$/, '').replace(/\s*accepted-extra=.*$/, '').replace(/\s*chain=[^\s|]*/, '');   // a rerun replaces the notes, never repeats them
+    const ev = withScope(row.evidence, null).replace(/\s*checked=.*$/, '').replace(/\s*accepted-extra=.*$/, '').replace(/\s*chain=[^\s|]*/, '');   // a rerun replaces the notes, never repeats them
     return [[t.c.evidence, (/(?:review|inceleme)\s*=/i.test(ev) ? ev.replace(/(review|inceleme)\s*=\s*[^\s,;|]+/i, `$1=${rel}`) : `${ev} review=${rel}`.trim()) + note]];
   });
   return null;
 }
+
+// A committed node_modules must not flood the conductor's context.
+const cap = scope => Object.fromEntries(Object.entries(scope).filter(([, a]) => a.length).map(([k, a]) => [k, a.length > 8 ? [...a.slice(0, 8), `… ${a.length - 8} more`] : a]));
 
 // Not every failed pick is a conflict: name the real cause so nobody resolves a conflict that isn't there.
 function pickCause(why, conflicts) {
@@ -141,13 +156,14 @@ function pickAsAuthors(repo, shas) {
   return { status: 0 };
 }
 
-function closePart(board, part, { repo = process.cwd(), review = null, commits = [], checked = null, dryRun = false, acceptExtra = null, noCode = null } = {}) {
+function closePart(board, part, { repo = process.cwd(), review = null, commits = [], checked = null, dryRun = false, acceptExtra = null, acceptScope = null, noCode = null } = {}) {
   const reviews = [].concat(review || []);
   if (noCode !== null) {
     if (reviews.length || commits.length) return { code: 2, out: { ok: false, part, errors: ['--no-code cannot be combined with --review or --commit'] } };
     if (!noCode.trim()) return { code: 2, out: { ok: false, part, errors: ['--no-code needs a reason'] } };
   }
   if (acceptExtra !== null && !String(acceptExtra).trim()) return { code: 2, out: { ok: false, part, errors: ['--accept-extra needs a reason'] } };
+  if (acceptScope !== null && !String(acceptScope).trim()) return { code: 2, out: { ok: false, part, errors: ['--accept-scope needs a reason'] } };
   if (!fs.existsSync(board)) return { code: 2, out: { ok: false, errors: [`board not found: ${board}`] } };
   const text = fs.readFileSync(board, 'utf8'), t = locateTable(text);
   if (!t) return { code: 2, out: { ok: false, errors: ['no parts table (needs part, state and evidence columns)'] } };
@@ -176,7 +192,7 @@ function closePart(board, part, { repo = process.cwd(), review = null, commits =
   let shas = commits.length ? commits : (row.commit.match(/\b[0-9a-f]{7,40}\b/gi) || []);
   if (!shas.length) return { code: 2, out: { ok: false, part, errors: ['no commits: pass --commit or fill the commit cell'] } };
 
-  let chain = [];
+  let chain = [], span = { base: shas[0] + '^', head: shas[shas.length - 1] };   // no review files (review=skip): the named commits
   const files = reviews.length ? reviews.map(f => findFile(board, f) || f) : reviewFiles(row, path.dirname(board)).map(f => path.resolve(path.dirname(board), f));
   if (files.length) {
     for (const s of shas) if (git(repo, ['cat-file', '-e', s + '^{commit}']).status !== 0) return { code: 2, out: { ok: false, part, errors: [`commit ${s} not found in ${repo}`] } };
@@ -184,7 +200,7 @@ function closePart(board, part, { repo = process.cwd(), review = null, commits =
     if (missing) return { code: 2, out: { ok: false, part, errors: [`review file not found: ${missing}`] } };
     const bound = checkBinding(board, part, files, shas, repo);
     if (bound.error) return bound.error;
-    shas = bound.shas; chain = bound.chain;
+    shas = bound.shas; chain = bound.chain; span = bound.span;
   }
   let proposed = text;
   const runs = [];   // reviewers' "tests not re-run" notes: the verifier's runs, reported, never holding the close
@@ -192,6 +208,14 @@ function closePart(board, part, { repo = process.cwd(), review = null, commits =
     const record = dryRun ? build => { proposed = renderRow(text, part, build); } : build => saveRow(board, part, build);
     const failed = gateReview(board, part, reviews, checked, chain, record, runs, acceptExtra && String(acceptExtra).trim());
     if (failed) return failed;
+  }
+  // After the review gate, so a REVISE is reported first.
+  const scope = scopeCheck(text, part, span.base, span.head, repo), found = !scope.error && hasFindings(scope);
+  if (scope.error && files.length) return { code: 2, out: { ok: false, part, errors: [`scope check could not read the change: ${scope.error}`] } };
+  if (found && !acceptScope) return { code: 1, out: { ok: false, part, verdict: 'OUT_OF_SCOPE', ...cap(scope), hint: 'have the writer revert these (then re-review the fix), or keep them with --accept-scope "<reason>" and tell the user' } };
+  if (found) {
+    const note = tb => [[tb.c.evidence, withScope(tb.rows.find(r => r.part === part).evidence, String(acceptScope).trim())]];
+    if (dryRun) proposed = renderRow(proposed, part, note); else saveRow(board, part, note);
   }
   const gate = dryRun ? checkProposedBoard(board, part, proposed) : boardCheck(board, part, null, null, part);
   if (gate.code) return { code: gate.code, out: { ok: false, part, errors: gate.errors } };
@@ -255,13 +279,13 @@ function closePart(board, part, { repo = process.cwd(), review = null, commits =
 if (require.main === module) {
   const a = process.argv.slice(2), take = k => { const i = a.indexOf(k); return i >= 0 ? a.splice(i, 2)[1] ?? '' : null; };
   const hasCodeFlags = a.includes('--review') || a.includes('--commit');
-  const repo = take('--repo') || process.cwd(), checked = take('--checked'), acceptExtra = take('--accept-extra'), noCode = take('--no-code'), commits = [], review = [];
+  const repo = take('--repo') || process.cwd(), checked = take('--checked'), acceptExtra = take('--accept-extra'), acceptScope = take('--accept-scope'), noCode = take('--no-code'), commits = [], review = [];
   for (let c = take('--commit'); c; c = take('--commit')) commits.push(c);
   for (let r = take('--review'); r; r = take('--review')) review.push(r);
   const dryRunIndex = a.indexOf('--dry-run'), dryRun = dryRunIndex >= 0;
   if (dryRun) a.splice(dryRunIndex, 1);
   if (a.length !== 2 || noCode?.startsWith('--')) {
-    const usage = 'usage: node close_part.js <board.md> <part> --repo <dir> [--no-code "<reason>" | [--review <review-x.json> ...] [--checked "<what you checked>"] [--accept-extra "<reason>"] [--commit <sha> ...]]';
+    const usage = 'usage: node close_part.js <board.md> <part> --repo <dir> [--no-code "<reason>" | [--review <review-x.json> ...] [--checked "<what you checked>"] [--accept-extra "<reason>"] [--accept-scope "<reason>"] [--commit <sha> ...]]';
     if (dryRun) console.log(JSON.stringify({ ok: false, errors: [usage], dry_run: true }));
     else console.error(usage);
     process.exit(2);
@@ -270,7 +294,7 @@ if (require.main === module) {
   try {
     r = noCode !== null && hasCodeFlags
       ? { code: 2, out: { ok: false, part: a[1], errors: ['--no-code cannot be combined with --review or --commit'] } }
-      : closePart(a[0], a[1], { repo, review, commits, checked, dryRun, acceptExtra, noCode });
+      : closePart(a[0], a[1], { repo, review, commits, checked, dryRun, acceptExtra, acceptScope, noCode });
   } catch (e) { r = { code: 2, out: { ok: false, part: a[1], errors: [e.message.replace(/[\r\n]+/g, ' ')] } }; }
   console.log(JSON.stringify(dryRun ? { ...r.out, dry_run: true } : r.out));
   process.exit(r.code);

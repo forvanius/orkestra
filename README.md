@@ -115,6 +115,7 @@ What a part's evidence looks like on the board:
 - Every agent returns a verdict with the commands it ran and their exit codes; an approval without them counts as a rejection.
 - Each brief forbids deleting or loosening tests, changing thresholds and swallowing errors; the reviewer checks the diff for these.
 - `red_check.js` runs a new test with the fix (it must pass) and without it (it must fail), then restores the files as they were.
+- `scope_check.js` reads from git which files a part touched outside its agreed list, which test files it deleted and which generated files it added; `close_part.js` won't merge these without a recorded reason.
 - A review covers specific commits; a commit added after it needs its own review.
 - Orkestra runs no destructive git command in your working tree and won't merge while your own merge or cherry-pick is in progress.
 

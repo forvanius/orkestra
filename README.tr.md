@@ -115,6 +115,7 @@ Panoda bir parçanın kanıtı şöyle görünür:
 - Her ajan, çalıştırdığı komutlar ve çıkış kodlarıyla birlikte bir karar döner; bunlar olmadan verilen onay ret sayılır.
 - Her brif testleri silmeyi ya da gevşetmeyi, eşik değiştirmeyi ve hata yutmayı yasaklar; inceleyici diff'te bunlara bakar.
 - `red_check.js` yeni bir testi düzeltmeyle (geçmeli) ve düzeltme olmadan (kalmalı) çalıştırır, sonra dosyaları olduğu gibi geri koyar.
+- `scope_check.js` bir parçanın kararlaştırılan listenin dışında hangi dosyalara dokunduğunu, hangi test dosyalarını sildiğini ve hangi üretilmiş dosyaları eklediğini git'ten okur; `close_part.js` bunları yazılı bir gerekçe olmadan birleştirmez.
 - Bir inceleme belirli commit'leri kapsar; sonradan eklenen bir commit kendi incelemesini ister.
 - Orkestra çalışma ağacınızda yıkıcı git komutu çalıştırmaz ve sizin kendi merge'ünüz ya da cherry-pick'iniz sürerken birleştirme yapmaz.
 

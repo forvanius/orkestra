@@ -1,5 +1,5 @@
 Read-only: do not modify any file, branch or worktree.
-Review this file once; it holds the commits, changed files and full diff: <diff file from review_package.js>. Inspect other code only to check a risk you can name.
+Review this file once; it holds the commits, changed files and full diff: <diff file from review_package.js>. A "Scope check" block at its top comes from git: judge whether each item is justified. Inspect other code only to check a risk you can name.
 Wanted behaviour: <one or two sentences>.
 Writer's brief: <path to the brief>. Read its TASK and ACCEPTANCE before judging spec.
 Global constraints: <copied from the board>.
