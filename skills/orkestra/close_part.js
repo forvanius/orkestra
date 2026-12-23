@@ -16,7 +16,7 @@
 //           REVISE): written to the evidence as accepted-extra=<reason>; tell the user. Blockers, goodhart,
 //           spec.missing or a REVISE verdict are never accepted this way.
 // --accept-scope "<reason>"  merge although scope_check.js found files outside the part's write surface, deleted
-//           test files or generated files (else exit 1, verdict OUT_OF_SCOPE): written to the evidence as
+//           test files, removed or skipped test cases, or generated files (else exit 1, verdict OUT_OF_SCOPE): written to the evidence as
 //           accepted-scope=<reason>; tell the user. It is asked on every close, never taken from the board.
 // Another merged part with a review problem (say, merged by hand) does not hold this close: it is returned
 // as other_parts for the conductor to fix. Its commits must still be on HEAD.

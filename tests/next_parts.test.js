@@ -19,6 +19,8 @@ test('overlap: exact, folder and glob; different files do not collide', () => {
   assert.ok(overlap(['src/*.js'], ['src/a.py']));
   assert.strictEqual(overlap(['src/a.js', 'docs/x.md'], ['src/b.js', 'docs/y.md']), null);
   assert.strictEqual(overlap(['srcs/a.js'], ['src/a.js']), null);
+  const row = laneMatrix('| Part | parallel? | write surface |\n|---|---|---|\n| A | yes | src/a.js / test/a.js |\n')[0];
+  assert.deepStrictEqual(row.surface, ['src/a.js', 'test/a.js']);   // a "/" between paths is a separator, not the root
 });
 
 test('starts what is ready, holds what waits', () => {

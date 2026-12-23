@@ -122,6 +122,92 @@ test('surfaces: folders, globs, bare names, notes and a manifest\'s lockfile', (
   }
 });
 
+test('a separator or a glob without a folder does not open the whole repo', () => {
+  const cases = [['src/a.js / test/a.test.js', 'src/b.js', false], ['`src/a.js` / `test/a.test.js`', 'test/a.test.js', true], ['src/a.js, *.md', 'src/b.js', false], ['src/a.js, *.md', 'README.md', true],
+    ['src/a.js, **/*.test.js', 'src/b.js', false], ['src/a.js, **/*.test.js', 'lib/deep/x.test.js', true], ['src/a.js, **/*.test.js', 'x.test.js', true], ['src/a.js, *', 'src/b.js', false],
+    ['**/fixtures/', 'lib/fixtures/deep/x.txt', true], ['`{src,lib}/a.js`', 'lib/a.js', true], ['`{src,lib}/a.js`', 'src/b.js', false], ['src/a.js, **', 'lib/x.js', true], ['.', 'lib/x.js', true], ['./', 'lib/x.js', true],
+    ['*', 'src/b.js', false], ['*', 'x.js', true], ['`{README.md,src/*.js}`', 'src/secret.py', false], ['`{README.md,src/*.js}`', 'src/b.js', true], ['src/{a,b}.js', 'src/b.js', true], ['none', 'src/b.js', true],
+    ['src/a.js, **/*.test.[jt]s', 'lib/x.test.js', true], ['src/a.js, **/*.test.[jt]s', 'lib/x.test.py', false]];
+  for (const [surface, file, inside] of cases) {
+    const s = setup(surface), h = s.commit({ [file]: 'changed\n' });
+    assert.deepStrictEqual(s.check(h).outside, inside ? [] : [file], `${surface} -> ${file}`);
+  }
+});
+
+test('a side branch merged into the part is the part\'s work: its commits would be merged too', () => {
+  const s = setup();
+  s.g('checkout', '-qb', 'side'); s.commit({ 'src/b.js': 'sneaky\n' });
+  s.g('checkout', '-q', 'part-A'); s.commit({ 'src/a.js': 'new\n' }); s.g('merge', '-q', '--no-edit', 'side');
+  const h = s.g('rev-parse', 'HEAD');
+  s.review(h);
+  const r = s.close(h);
+  assert.strictEqual(r.out.verdict, 'OUT_OF_SCOPE', JSON.stringify(r.out));
+  assert.deepStrictEqual(r.out.outside, ['src/b.js']);
+});
+
+test('a side branch merged with "-s ours" is still seen: its commits are picked one by one', () => {
+  const s = setup();
+  s.g('checkout', '-qb', 'side'); s.commit({ 'src/b.js': 'sneaky\n' });
+  s.g('checkout', '-q', 'part-A'); s.commit({ 'src/a.js': 'new\n' }); s.g('merge', '-q', '--no-edit', '-s', 'ours', 'side');
+  const h = s.g('rev-parse', 'HEAD');
+  s.g('checkout', '-q', 'main');
+  assert.deepStrictEqual(s.check(h).outside, ['src/b.js']);
+});
+
+test('test cases removed, commented out or skipped inside a file that stays hold the merge', () => {
+  const js = n => Array.from({ length: n }, (_, i) => `test('case ${i}', () => { check(${i}); });\n`).join('');
+  const s = setup('src/, test/, tests/');
+  const base = s.commit({ 'test/keep.test.js': js(4), 'tests/test_x.py': 'def test_one():\n    pass\n\n\ndef test_two():\n    pass\n' });
+  const check = h => scopeCheck(fs.readFileSync(s.board, 'utf8'), 'A', base, h, s.repo).fewer_tests;
+  const back = () => s.g('reset', '-q', '--hard', base);
+  const h = s.commit({ 'test/keep.test.js': js(3) });
+  assert.deepStrictEqual(check(h), ['test/keep.test.js (4 -> 3)']);
+  s.review(h, ok, 'A', base);
+  const r = s.close(h);
+  assert.strictEqual(r.out.verdict, 'OUT_OF_SCOPE'); assert.deepStrictEqual(r.out.fewer_tests, ['test/keep.test.js (4 -> 3)']);
+  s.g('checkout', '-q', 'part-A'); back();
+  assert.deepStrictEqual(check(s.commit({ 'test/keep.test.js': js(4).replace("test('case 1'", "test.skip('case 1'") })), ['test/keep.test.js (4 -> 3)']); back();
+  assert.deepStrictEqual(check(s.commit({ 'test/keep.test.js': js(4).replace("test('case 1'", "// test('case 1'") })), ['test/keep.test.js (4 -> 3)']); back();
+  assert.deepStrictEqual(check(s.commit({ 'tests/test_x.py': 'import pytest\n\n\n@pytest.mark.skip\ndef test_one():\n    pass\n\n\ndef test_two():\n    pass\n' })), ['tests/test_x.py (2 -> 1)']); back();
+  assert.strictEqual(check(s.commit({ 'test/keep.test.js': js(2), 'test/moved.test.js': js(2) })), undefined, 'moved to another file'); back();
+  assert.strictEqual(check(s.commit({ 'test/keep.test.js': js(5) })), undefined); back();
+  assert.deepStrictEqual(check(s.commit({ 'test/keep.test.js': js(4).replace("test('case 1', ", "test('case 1', { skip: true }, ") })), ['test/keep.test.js (4 -> 3)']); back();
+  assert.strictEqual(check(s.commit({ 'test/keep.test.js': `describe('g', () => { ${js(4).replace(/\n/g, ' ')}});\n` })), undefined, 'only reformatted'); back();
+  assert.deepStrictEqual(check(s.commit({ 'test/keep.test.js': js(4).replace("test('case 1', ", "test('case 1', {\n  skip: true,\n}, ") })), ['test/keep.test.js (4 -> 3)']); back();
+  assert.strictEqual(check(s.commit({ 'test/keep.test.js': js(4).replace('check(1)', "save('x', { skip: true })") })), undefined, 'an option of the code under test'); back();
+  const old = s.commit({ 'test/keep.test.js': js(4) + "// describe('old', () => { test('old', () => {}); });\n" });
+  assert.strictEqual(scopeCheck(fs.readFileSync(s.board, 'utf8'), 'A', old, s.commit({ 'test/keep.test.js': js(4) }), s.repo).fewer_tests, undefined, 'a comment removed'); back();
+  s.g('mv', 'test/keep.test.js', 'test/kept.test.js');
+  assert.deepStrictEqual(check(s.commit({ 'test/kept.test.js': js(3) })), ['test/keep.test.js (4 -> 0)'], 'renamed and one lost');
+});
+
+test('a fast-forward to main hides no lost test, and a side patch main already has is not the part\'s work', () => {
+  const t = n => `test('${n}', () => {});\n`;
+  let s = setup('test/');
+  const base = s.commit({ 'test/x.test.js': t('one') + t('two') });
+  s.g('checkout', '-q', 'main'); s.g('merge', '-q', '--ff-only', 'part-A'); s.commit({ 'test/x.test.js': t('one') + t('two') + t('three') });
+  s.g('checkout', '-q', 'part-A'); s.g('merge', '-q', '--ff-only', 'main');
+  const h = s.commit({ 'test/x.test.js': t('two') + t('three') });
+  s.g('checkout', '-q', 'main');
+  assert.deepStrictEqual(scopeCheck(fs.readFileSync(s.board, 'utf8'), 'A', base, h, s.repo).fewer_tests, ['test/x.test.js (3 -> 2)']);
+
+  s = setup();
+  s.g('checkout', '-qb', 'side'); const helper = s.commit({ 'src/b.js': 'helper\n' });
+  s.g('checkout', '-q', 'part-A'); s.commit({ 'src/a.js': 'new\n' }); s.g('merge', '-q', '--no-edit', 'side');
+  const tip = s.g('rev-parse', 'HEAD');
+  s.g('checkout', '-q', 'main'); s.commit({ 'docs/x.md': 'x\n' }); s.g('cherry-pick', helper);
+  assert.deepStrictEqual(s.check(tip), none);
+});
+
+test('a test gained by main in the meantime does not hide one the part removed', () => {
+  const s = setup('test/'), t = n => `test('${n}', () => {});\n`, gap = '// gap\n'.repeat(8);
+  const base = s.commit({ 'test/x.test.js': t('one') + gap + t('two') });
+  s.g('checkout', '-q', 'main'); s.g('merge', '-q', '--ff-only', 'part-A'); s.commit({ 'test/x.test.js': t('one') + gap + t('two') + gap + t('three') });
+  s.g('checkout', '-q', 'part-A'); s.g('merge', '-q', '--no-edit', '--no-ff', 'main');
+  const h = s.commit({ 'test/x.test.js': gap + t('two') + gap + t('three') });
+  assert.deepStrictEqual(scopeCheck(fs.readFileSync(s.board, 'utf8'), 'A', base, h, s.repo).fewer_tests, ['test/x.test.js (3 -> 2)']);
+});
+
 test('a board without a lane matrix or a surface is not asked about files, only about tests and caches', () => {
   for (const surface of [null, '']) {
     const s = setup(surface), h = s.commit({ 'src/b.js': 'x\n', 'test/keep.test.js': null });

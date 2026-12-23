@@ -32,7 +32,7 @@ function writePaths(surface) {
   const withoutNotes = surface.replace(notes, (_, quoted) => quoted || ' ');
   const tokens = withoutNotes.matchAll(/`([^`]*)`|([^,;`\s]+)/g);
   return Array.from(tokens, ([, quoted, unquoted]) => quoted ?? unquoted)
-    .filter(file => /[/\\.]/.test(file));
+    .filter(file => /[/\\.]/.test(file) && !/^[/\\]+$/.test(file));   // a lone "/" between two paths is a separator, not the root
 }
 
 function laneMatrix(text) {

@@ -8,8 +8,8 @@
 // Also writes diff-<name>.range.json ({base, head}, full SHAs): close_part.js merges exactly the commits
 // the review saw, so a commit added after the review can't ride on its approval. A name holds one range.
 // The review's result goes to review-<name>.json in the same folder; that is how the two are paired.
-// The package opens with what scope_check.js found (files outside the write surface, deleted tests, generated
-// files); the same lines go to stderr, so the writer can fix them before a review is paid for.
+// The package opens with what scope_check.js found (files outside the write surface, deleted or skipped tests,
+// generated files); the same lines go to stderr, so the writer can fix them before a review is paid for.
 // Prints the diff file's path, nothing else on stdout. Exit: 0 = ok, 1 = board gate refused, 2 = bad input,
 // 3 = invalid or conflicting range, 4 = legacy review-round limit (without a board).
 const fs = require('fs'), path = require('path');
