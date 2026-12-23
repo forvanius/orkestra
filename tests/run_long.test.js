@@ -11,7 +11,7 @@ const runner = path.resolve(__dirname, '../skills/orkestra/run_long.js');
 const node = process.execPath;
 
 function fixture(t, source) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'long run '));
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'long run ')));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const script = path.join(cwd, 'child script.js');
   fs.writeFileSync(script, source);

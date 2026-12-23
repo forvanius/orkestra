@@ -9,7 +9,7 @@ const msg = (id, model, cr, out, ts) => JSON.stringify({ type: 'assistant', time
   message: { id, model, usage: { input_tokens: 1, cache_creation_input_tokens: 10, cache_read_input_tokens: cr, output_tokens: out } } });
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ork-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ork-')));   // macOS: the temp dir is a symlink, a child's cwd is the real path
   const proj = path.join(root, encodeProjectDir('/work/my_app'));
   fs.mkdirSync(path.join(proj, 'sess1', 'subagents'), { recursive: true });
   fs.writeFileSync(path.join(proj, 'sess1.jsonl'), [
