@@ -2,7 +2,7 @@
 
 A Claude Code plugin that splits a coding job across several agents, has a model from another vendor review each change, and lets a script — not a model — decide whether the change is merged.
 
-[Türkçe](README.tr.md) · MIT · `0.6.6` · test suite passes on Linux, macOS and Windows
+[Türkçe](README.tr.md) · MIT · `0.6.7` · test suite passes on Linux, macOS and Windows
 
 A **conductor** plans and decides. **Writers** each own their own files. A **reviewer from the other vendor** (Codex reviews Claude's work, Claude reviews Codex's) looks for bugs. A small **verifier** runs the tests. An agent's "done" counts only with the commands it ran and their exit codes.
 
@@ -136,7 +136,7 @@ Set them in `/config` or in `settings.json` under `pluginConfigs["orkestra@orkes
 
 **What if Codex hits its limit?** `guarded.js` checks your Codex quota before every run. Near the limit it stops and the conductor asks you: wait, or route the part to Claude.
 
-**Can I stop and continue tomorrow?** Yes. The board is the handoff note; a new session reads it and picks up the open parts. A hook tells the conductor when its context has grown enough that a fresh session would be cheaper.
+**Can I stop and continue tomorrow?** Yes. The board is the handoff note; a new session reads it and picks up the open parts. At 400 K of context a hook hints once that a break between parts is a good moment to move on; at 600 K it tells the conductor to start no new part, update the board, and continue in a sub-session or ask you to run `/compact`.
 
 **Which languages?** The skill is written in English; the conductor talks to you in your language. Boards may use English or Turkish headers.
 
@@ -149,7 +149,7 @@ Set them in `/config` or in `settings.json` under `pluginConfigs["orkestra@orkes
 
 ## Status
 
-`0.6.6`. Consultation and discovery run only on jobs with a design note, 5+ parts or a high-risk part, and `audit_run.js` shows how many REVISEs and blockers each reviewer vendor produced. A bigger job that depends on anything outside the repo starts with discovery: is it already done, how others do it, what is current, with dated sources, and a build-or-reuse decision on the board. Codex writes by default, Sonnet workers handle local debugging and hard multi-file changes, and Haiku runs short checks. Background batches report once. You give direction, approve decisions and get a short note for the agreed real-world test. At checkpoints, `usage_sum.js --here --budget <board>` compares Claude reads, conductor reads and elapsed time with the plan. `guarded.js quota` estimates Claude's five-hour usage.
+`0.6.7`. Consultation and discovery run only on jobs with a design note, 5+ parts or a high-risk part, and `audit_run.js` shows how many REVISEs and blockers each reviewer vendor produced. A bigger job that depends on anything outside the repo starts with discovery: is it already done, how others do it, what is current, with dated sources, and a build-or-reuse decision on the board. Codex writes by default, Sonnet workers handle local debugging and hard multi-file changes, and Haiku runs short checks. Background batches report once. You give direction, approve decisions and get a short note for the agreed real-world test. At checkpoints, `usage_sum.js --here --budget <board>` compares Claude reads, conductor reads and elapsed time with the plan. `guarded.js quota` estimates Claude's five-hour usage.
 
 In use on the author's projects since October 2026. The merge gate (reviews bound to commits, two reviews for high-risk parts, the red check) has run in five pilot jobs, one on an unrelated project. Issues and your own numbers (calls, reads per role, bugs found) are welcome.
 

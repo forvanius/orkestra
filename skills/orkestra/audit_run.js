@@ -10,7 +10,8 @@
 // from ~/.claude/settings.json. Exit: 0 no FAIL, 1 at least one FAIL, 2 bad input.
 const fs = require('fs'), path = require('path'), os = require('os');
 const { encodeProjectDir, projectDirFor, latestSessions, sum } = require('./usage_sum.js');
-const { LIMIT: CTX_GROWTH_LIMIT, BOOT_CALLS } = require('../../hooks/handoff_guard.js');   // rule 1, same line as the hook
+const { LIMIT: CTX_LIMIT } = require('../../hooks/handoff_guard.js');   // rule 1, same line as the hook
+const BOOT_CALLS = 3;              // the tool list and the skill arrive on the first calls: not growth
 const { extract: extractVerdict, check: checkVerdict } = require('./check_verdict.js');
 
 const MAX_PARALLEL_CLAUDE = 3;     // rule 6
@@ -403,12 +404,12 @@ function audit(proj, ids, opts = {}) {
     let calls = 0, base = 0;
     for (const e of main) {
       if (e.timestamp) { if (!first || e.timestamp < first) first = e.timestamp; if (!last || e.timestamp > last) last = e.timestamp; }
-      if (e.type === 'assistant' && content(e).some(c => c.type === 'text' && /\/orkestra:orkestra continue from/.test(c.text || ''))) handoffsSaid++;
+      if (e.type === 'assistant' && content(e).some(c => /\/orkestra:orkestra continue from/.test(c.type === 'text' ? c.text || '' : c.type === 'tool_use' && /session/i.test(c.name) ? String((c.input || {}).prompt) : ''))) handoffsSaid++;
       if (e.type === 'assistant' && e.message && e.message.usage) {
         const id = e.message.id; if (id && seenMsg.has(id)) continue; if (id) seenMsg.add(id);
         const u = e.message.usage, ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         if (ctx && (++calls <= BOOT_CALLS || ctx < base)) base = ctx;
-        maxCtx = Math.max(maxCtx, ctx); maxGrowth = Math.max(maxGrowth, ctx - base); if (ctx - base > CTX_GROWTH_LIMIT) overCtx++;
+        maxCtx = Math.max(maxCtx, ctx); maxGrowth = Math.max(maxGrowth, ctx - base); if (ctx > CTX_LIMIT) overCtx++;
         if (e.effort) efforts[e.effort] = (efforts[e.effort] || 0) + 1;
       }
     }
@@ -486,7 +487,7 @@ function audit(proj, ids, opts = {}) {
   const par = maxOverlap(subIntervals), bgPar = maxOverlap(bgIntervals);
   if (par > MAX_PARALLEL_CLAUDE) add('FAIL', 'parallel', `${par} Claude subagents ran at once (max ${MAX_PARALLEL_CLAUDE})`);
   if (bgPar > 3) add('WARN', 'cpu', `${bgPar} background commands overlapped — check CPU load`);
-  if (overCtx) add('WARN', 'conductor-context', `${overCtx} conductor calls more than ${CTX_GROWTH_LIMIT / 1000} K above the session's start (max growth ${Math.round(maxGrowth / 1000)} K, max context ${Math.round(maxCtx / 1000)} K) — handoff to a new session was due`);
+  if (overCtx) add('WARN', 'conductor-context', `${overCtx} conductor calls above the ${CTX_LIMIT / 1000} K context limit (max ${Math.round(maxCtx / 1000)} K, grown ${Math.round(maxGrowth / 1000)} K) — a sub-session or a compaction was due`);
   if (images.length) add('WARN', 'conductor-reads', `conductor opened ${images.length} image(s) itself`);
   if (shellCalls >= 20 && shellReads / shellCalls > 0.4) add('WARN', 'conductor-reads', `${shellReads} of ${shellCalls} conductor shell calls read files, logs or diffs — routine reads go to the verifier; reads a decision rests on are fine and noted on the board`);
   if (handoffsSaid && !handoffChecks) add('WARN', 'handoff', 'a handoff was announced but board_check.js --handoff never ran — the new session may lose context');

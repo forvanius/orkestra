@@ -32,7 +32,7 @@ You are the **conductor**: you split the work, read summaries and decide; others
 
 Design Codex model (routing a design part), other instruments (`claude -p`, `agy`/`gemini`): read `${CLAUDE_SKILL_DIR}/references/instruments.md` before using one.
 ## Nine rules
-1. **The conductor doesn't play.** Delegate routine reads and merge debugging, bundle calls, and wait quietly. Read `${CLAUDE_SKILL_DIR}/references/roles.md` for decision reads, quiet waiting and the mandatory handoff at +250 K/+400 K (`board_check.js --handoff`).
+1. **The conductor doesn't play.** Delegate routine reads and merge debugging, bundle calls, and wait quietly. Read `${CLAUDE_SKILL_DIR}/references/roles.md` for decision reads, quiet waiting and the 600 K context limit: then a sub-session or a compaction (`board_check.js --handoff` first).
 2. **Right model for the part** (see Routing). Every part gets a model in the lane matrix. If all parts land on one instrument, write why on the board.
 3. **Whose file?** Split by file ownership; never give the same file to two parallel jobs or sessions. Parallel work in worktrees, then cherry-pick. Another session, the user's file in the way, or a refused cherry-pick → `${CLAUDE_SKILL_DIR}/references/git.md`.
 4. **A contract, not a report.** Details go to a report file; the conductor gets ≤10 lines + `VERDICT: APPROVE|REVISE` + JSON `{verdict, blockers, commits, files, checks, skipped}`. `checks` = every verification run `{cmd, exit}`; `skipped` = checks that couldn't run + why. An APPROVE without evidence counts as REVISE; a non-empty `skipped` is never hidden behind a success summary — tell the user.

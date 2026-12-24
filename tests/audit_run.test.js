@@ -131,7 +131,7 @@ test('a REVISE from a gate that ran in the background is counted (found in the s
 
 test('a bad run is caught rule by rule', () => {
   const proj = fixture([
-    asst(0, 50_000, 'high'), asst(0, 50_000, 'high'), asst(0, 50_000, 'high'), asst(0, 350_000, 'high'),
+    asst(0, 50_000, 'high'), asst(0, 50_000, 'high'), asst(0, 50_000, 'high'), asst(0, 650_000, 'high'),
     use(1, 'w1', 'Bash', { command: 'codex exec -s workspace-write - < brief.txt' }), res(2, 'w1', 'ok'),
     use(3, 'r1', 'Bash', { command: 'codex exec -m ${user_config.codex_model} ' + R }), res(4, 'r1', 'ok'),
     use(5, 'r2', 'Bash', { command: 'codex exec -m other-model -c model_reasoning_effort=high -s read-only - < q', run_in_background: true }),
@@ -169,10 +169,16 @@ test('a bad run is caught rule by rule', () => {
   assert.ok(f2 && !/zyxwv/.test(f2.msg), f2 && f2.msg);
 });
 
-test('context is judged by growth like the hook: a 300 K session that started at 100 K is fine', () => {
-  const quiet = audit(fixture([asst(0, 100_000), asst(1, 100_000), asst(2, 100_000), asst(3, 300_000)]), ['s1'], {});
-  assert.ok(!quiet.findings.some(f => f.rule === 'conductor-context'));
-  assert.strictEqual(quiet.facts.conductor.maxGrowthK, 200);
+test('context is judged by its total like the hook: 600 K is fine, more is not', () => {
+  const run = top => audit(fixture([asst(0, 100_000), asst(1, 100_000), asst(2, 100_000), asst(3, top)]), ['s1'], {});
+  assert.ok(!run(599_000).findings.some(f => f.rule === 'conductor-context'));
+  assert.strictEqual(run(599_000).facts.conductor.maxGrowthK, 499);
+  assert.ok(run(601_000).findings.some(f => f.rule === 'conductor-context'));
+});
+
+test('a sub-session started with the continue prompt counts as a handoff', () => {
+  const start = use(1, 'n1', 'mcp__x__start_session', { prompt: '/orkestra:orkestra continue from C:/b.md' });
+  assert.ok(audit(fixture([start]), ['s1'], {}).findings.some(f => f.rule === 'handoff'));
 });
 
 test('a model chosen on the Agent call is not a routing error; design agents are not orkestra\'s to route', () => {

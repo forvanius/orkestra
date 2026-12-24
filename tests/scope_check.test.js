@@ -30,6 +30,16 @@ function setup(surface = 'src/a.js, test/a.test.js') {
   return { repo, dir, g, base, commit, board, check, review, close, row: () => partsTable(text())[0] };
 }
 
+// [surface, changed file, inside?] rows, all in one repo: one commit on base per distinct file.
+function checkSurfaces(cases) {
+  const s = setup(), heads = new Map();
+  const board = surface => `| Part | parallel? | write surface | domain | risk |\n|---|---|---|---|---|\n| A | yes | ${surface} | code | low |\n`;
+  for (const [surface, file, inside] of cases) {
+    if (!heads.has(file)) { s.g('reset', '-q', '--hard', s.base); heads.set(file, s.commit({ [file]: 'changed\n' })); }
+    assert.deepStrictEqual(scopeCheck(board(surface), 'A', s.base, heads.get(file), s.repo).outside, inside ? [] : [file], `${surface} -> ${file}`);
+  }
+}
+
 test('a change inside the write surface is clean, and closes as before', () => {
   const s = setup(), h = s.commit({ 'src/a.js': 'new\n', 'test/a.test.js': 'old test one\nold test two\nnew\n' });
   assert.deepStrictEqual(s.check(h), none);
@@ -116,10 +126,7 @@ test('generated files are named once, as generated; a tracked one that only chan
 test('surfaces: folders, globs, bare names, notes and a manifest\'s lockfile', () => {
   const cases = [['src/', 'src/deep/x.js', true], ['src/*.js', 'src/x.js', true], ['`src/{x,y}.js`', 'src/x.js', true], ['Makefile', 'Makefile', true], ['src', 'src/x.js', true],
     ['package.json', 'package-lock.json', true], ['web/package.json', 'package-lock.json', false], ['src/a.js (not src/b.js)', 'src/b.js', false], ['src/a.js', 'src/a.js.bak', false], ['./SRC/A.js', 'src/a.js', true]];
-  for (const [surface, file, inside] of cases) {
-    const s = setup(surface.includes('.') || surface.includes('/') ? surface : `${surface}, docs/`), h = s.commit({ [file]: 'changed\n' });
-    assert.deepStrictEqual(s.check(h).outside, inside ? [] : [file], surface);
-  }
+  checkSurfaces(cases.map(([surface, ...rest]) => [/[./]/.test(surface) ? surface : `${surface}, docs/`, ...rest]));
 });
 
 test('a separator or a glob without a folder does not open the whole repo', () => {
@@ -128,10 +135,7 @@ test('a separator or a glob without a folder does not open the whole repo', () =
     ['**/fixtures/', 'lib/fixtures/deep/x.txt', true], ['`{src,lib}/a.js`', 'lib/a.js', true], ['`{src,lib}/a.js`', 'src/b.js', false], ['src/a.js, **', 'lib/x.js', true], ['.', 'lib/x.js', true], ['./', 'lib/x.js', true],
     ['*', 'src/b.js', false], ['*', 'x.js', true], ['`{README.md,src/*.js}`', 'src/secret.py', false], ['`{README.md,src/*.js}`', 'src/b.js', true], ['src/{a,b}.js', 'src/b.js', true], ['none', 'src/b.js', true],
     ['src/a.js, **/*.test.[jt]s', 'lib/x.test.js', true], ['src/a.js, **/*.test.[jt]s', 'lib/x.test.py', false]];
-  for (const [surface, file, inside] of cases) {
-    const s = setup(surface), h = s.commit({ [file]: 'changed\n' });
-    assert.deepStrictEqual(s.check(h).outside, inside ? [] : [file], `${surface} -> ${file}`);
-  }
+  checkSurfaces(cases);
 });
 
 test('a side branch merged into the part is the part\'s work: its commits would be merged too', () => {
