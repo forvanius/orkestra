@@ -8,21 +8,11 @@
 //
 // Reads only the transcript bytes added since its last call (state per session in the plugin's
 // data folder), stays silent in sessions that never loaded orkestra, and never fails the tool call.
-const fs = require('fs'), path = require('path'), os = require('os');
+const fs = require('fs'), path = require('path');
+const { loadsOrkestra, stateFile, loadState, readNew, runHook } = require('./transcript.js');
 
 const SOFT = 400_000, LIMIT = 600_000, STEP = 50_000;
 const COMPACTED = 0.5, WORTH_NOTING = 100_000;   // a context that halves from at least this size was compacted (or cleared)
-const SKILL = /^orkestra(?::orkestra)?$/;
-const SLASH = /<command-name>\/(?:orkestra:)?orkestra<\/command-name>/;
-
-// Only a real load counts: file names like onboard.md, or a tool reading this plugin's source, don't.
-function loadsOrkestra(entry) {
-  const content = entry.message && entry.message.content;
-  if (entry.type === 'assistant') return Array.isArray(content) && content.some(b => b.type === 'tool_use' && b.name === 'Skill' && SKILL.test(String((b.input || {}).skill)));
-  if (entry.type !== 'user') return false;
-  if (typeof content === 'string') return SLASH.test(content);
-  return Array.isArray(content) && content.some(b => b.type === 'text' && SLASH.test(b.text || ''));
-}
 
 function message(ctx) {
   return `Orkestra context limit: the conductor's context is ~${Math.round(ctx / 1000)} K (limit ${LIMIT / 1000} K). Start no new part and write no new brief. Let running parts finish, bring the board up to date (Next session too) and get board_check.js --handoff to pass. Then, without waiting to be asked, do one of these: `
@@ -35,33 +25,25 @@ const AFTER_COMPACT = 'Orkestra: this context was just compacted. Before the nex
 function guard(input, dataDir) {
   const { session_id: sid, transcript_path: tp } = input || {};
   if (!sid || !tp || !fs.existsSync(tp)) return null;
-  const stateFile = path.join(dataDir, 'handoff', sid.replace(/[^\w-]/g, '') + '.json');
-  let st = { offset: 0, orkestra: false, warnedAt: 0, hinted: false, ctx: 0 }, compacted = false;
-  try { st = { ...st, ...JSON.parse(fs.readFileSync(stateFile, 'utf8')) }; } catch {}
+  const file = stateFile(dataDir, sid);
+  const st = { offset: 0, orkestra: false, warnedAt: 0, hinted: false, ctx: 0, ...loadState(file) };
+  let compacted = false;
 
-  const size = fs.statSync(tp).size;
-  if (size < st.offset) st = { ...st, offset: 0 };                 // transcript rewritten
-  if (size > st.offset) {
-    const fd = fs.openSync(tp, 'r'), buf = Buffer.alloc(size - st.offset);
-    fs.readSync(fd, buf, 0, buf.length, st.offset); fs.closeSync(fd);
-    const text = buf.toString('utf8'), end = text.lastIndexOf('\n') + 1;   // whole lines only
-    for (const line of text.slice(0, end).split('\n')) {
-      if (!line || (!line.includes('"usage"') && !line.includes('orkestra'))) continue;
-      try {
-        const j = JSON.parse(line);
-        if (!st.orkestra && loadsOrkestra(j)) st.orkestra = true;
-        const m = j.type === 'assistant' && j.message, u = m && m.usage;
-        if (!u) continue;
-        const ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-        if (!ctx) continue;                                             // synthetic messages carry zero usage
-        if (st.ctx >= WORTH_NOTING && ctx < st.ctx * COMPACTED) compacted = true;
-        if (ctx <= LIMIT) st.warnedAt = 0;
-        if (ctx <= SOFT * COMPACTED) st.hinted = false;                 // after a compaction, not after a small dip
-        st.ctx = ctx;
-      } catch {}
-    }
-    st.offset += Buffer.byteLength(text.slice(0, end), 'utf8');
-  }
+  st.offset = readNew(tp, st.offset, line => {
+    if (!line.includes('"usage"') && !line.includes('orkestra')) return;
+    try {
+      const j = JSON.parse(line);
+      if (!st.orkestra && loadsOrkestra(j)) st.orkestra = true;
+      const m = j.type === 'assistant' && j.message, u = m && m.usage;
+      if (!u) return;
+      const ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      if (!ctx) return;                                               // synthetic messages carry zero usage
+      if (st.ctx >= WORTH_NOTING && ctx < st.ctx * COMPACTED) compacted = true;
+      if (ctx <= LIMIT) st.warnedAt = 0;
+      if (ctx <= SOFT * COMPACTED) st.hinted = false;                 // after a compaction, not after a small dip
+      st.ctx = ctx;
+    } catch {}
+  });
 
   let msg = null;
   if (st.orkestra && st.ctx > LIMIT && (!st.warnedAt || st.ctx - st.warnedAt >= STEP)) {
@@ -69,22 +51,14 @@ function guard(input, dataDir) {
     msg = message(st.ctx);
   } else if (st.orkestra && compacted && st.ctx <= LIMIT) msg = AFTER_COMPACT;
   else if (st.orkestra && st.ctx > SOFT && st.ctx <= LIMIT && !st.hinted) { st.hinted = true; msg = softMessage(st.ctx); }
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify(st));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(st));
   return msg;
 }
 
-if (require.main === module) {
-  let raw = '';
-  process.stdin.on('data', d => { raw += d; });
-  process.stdin.on('end', () => {
-    try {
-      const dataDir = process.env.CLAUDE_PLUGIN_DATA || path.join(os.tmpdir(), 'orkestra-plugin-data');
-      const msg = guard(JSON.parse(raw), dataDir);
-      if (msg) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: msg } }));
-    } catch {}
-    process.exit(0);
-  });
-}
+if (require.main === module) runHook('PostToolUse', (input, dir) => {
+  const msg = guard(input, dir);
+  return msg && { additionalContext: msg };
+});
 
 module.exports = { guard, LIMIT, STEP };

@@ -19,7 +19,7 @@ You are the **conductor**: you split the work, read summaries and decide; others
 - The conductor's context is the biggest cost: every call re-reads it.
 - Written rules get skipped in long sessions; scripts and gates don't.
 - The Codex sandbox may be unable to run Python, a browser or an engine → the verifier runs tests. Never trust a PASS that skipped the smoke run.
-- The conductor never opens images (capture → send to the user).
+- The conductor never opens images (capture → send to the user). `read_guard` stops that and long source reads; its message names the way on.
 
 ## Configure once
 | Setting | Default | Notes |

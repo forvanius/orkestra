@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs'), os = require('os'), path = require('path');
-const { parseCodex, codexTokens, codexRollouts, isShellRead, maxOverlap, audit, render, CODEX_CALL, SECRET } = require('../skills/orkestra/audit_run.js');
+const { parseCodex, codexTokens, codexRollouts, isShellRead, guardedReads, maxOverlap, audit, render, CODEX_CALL, SECRET } = require('../skills/orkestra/audit_run.js');
 
 test('only real codex exec invocations count (false positives found on real transcripts)', () => {
   assert.ok(CODEX_CALL.test('codex exec -m x -s read-only - < r.txt'));
@@ -563,4 +563,31 @@ test('review yield: each vendor\'s reviews, REVISEs and blockers, from the revie
   assert.deepStrictEqual(a.facts.reviewYield, { codex: { reviews: 1, revise: 1, blockers: 2 }, claude: { reviews: 2, revise: 1, blockers: 1 } });
   assert.match(render(a), /Codex reviews 1 · REVISE 1 · blockers 2/);
   assert.strictEqual(audit(fixture([use(1, 'w', 'Bash', { command: 'ls' })]), ['s1'], {}).facts.reviewYield, null);
+});
+
+test('reads stopped by the read guard are not reads; a repeat counts as a pass, with or without a reason', () => {
+  const refused = 'Orkestra read guard: the conductor does not open images (a.png).';
+  const no = (min, id, text = refused) => { const e = res(min, id, text); e.message.content[0].is_error = true; return e; };
+  const say = (min, text) => ({ type: 'assistant', timestamp: T(min), message: { id: 't' + min, content: [{ type: 'text', text }] } });
+  const img = p => ({ file_path: 'C:/s/' + p }), cat = { command: 'cat src/long.js' };
+  const main = [
+    asst(0, 50_000), say(1, 'Looking at the captures.'),
+    use(2, 'i1', 'Read', img('a.png')), use(2, 'i2', 'Read', img('b.png')), use(2, 'i3', 'Read', img('c.png')),
+    no(3, 'i1'), no(3, 'i2', 'PreToolUse:Read hook error: ' + refused), no(3, 'i3'),
+    use(4, 'i4', 'Read', img('a.png')), res(4, 'i4', ''),                      // repeated without a word
+    say(5, 'The choice between two looks rests on b.'),
+    use(6, 'i5', 'Read', img('b.png')), res(6, 'i5', ''),                      // repeated with a reason; c never
+    use(7, 's1', 'Bash', cat), no(7, 's1'),
+    use(8, 'g1', 'Bash', { command: 'grep -n MARK hooks/read_guard.js' }), res(8, 'g1', "22:const MARK = 'Orkestra read guard:';"),
+    use(9, 'g2', 'Bash', { command: 'grep -n MARK hooks/read_guard.js' }), res(9, 'g2', "22:const MARK = 'Orkestra read guard:';"),
+  ];
+  const { facts, findings } = audit(fixture(main), ['s1'], {});
+  assert.deepStrictEqual(facts.conductor.readGuard, { blocked: 4, passed: 2, unexplained: 1 });
+  assert.strictEqual(facts.conductor.imagesOpened, 2);
+  assert.strictEqual(facts.conductor.shellReads, 2);                           // the two greps, not the blocked cat
+  assert.ok(findings.some(f => f.rule === 'conductor-reads' && /1 of 2 repeated read/.test(f.msg)));
+  assert.match(render({ facts, findings }), /read guard blocked 4, passed on repeat 2/);
+  const seen = new Set();
+  guardedReads(main, seen);
+  assert.strictEqual(guardedReads(main, seen).passed, 0);                      // a continued session repeats its history
 });
