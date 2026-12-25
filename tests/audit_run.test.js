@@ -580,11 +580,15 @@ test('reads stopped by the read guard are not reads; a repeat counts as a pass, 
     use(7, 's1', 'Bash', cat), no(7, 's1'),
     use(8, 'g1', 'Bash', { command: 'grep -n MARK hooks/read_guard.js' }), res(8, 'g1', "22:const MARK = 'Orkestra read guard:';"),
     use(9, 'g2', 'Bash', { command: 'grep -n MARK hooks/read_guard.js' }), res(9, 'g2', "22:const MARK = 'Orkestra read guard:';"),
+    use(9, 's2', 'Bash', { ...cat, run_in_background: true }), res(9, 's2', 'started'),   // never guarded: not a repeat
+    use(30, 's3', 'Bash', cat), res(30, 's3', 'short by now'),                 // past the ten minutes: not a pass
+    use(31, 'e1', 'Bash', { command: 'echo guard' }), res(31, 'e1', refused),  // printed, not refused
   ];
   const { facts, findings } = audit(fixture(main), ['s1'], {});
   assert.deepStrictEqual(facts.conductor.readGuard, { blocked: 4, passed: 2, unexplained: 1 });
   assert.strictEqual(facts.conductor.imagesOpened, 2);
-  assert.strictEqual(facts.conductor.shellReads, 2);                           // the two greps, not the blocked cat
+  assert.strictEqual(facts.conductor.shellReads, 4);                           // two greps, two cats that ran; not the blocked one
+  assert.strictEqual(facts.conductor.shellCalls, 5);
   assert.ok(findings.some(f => f.rule === 'conductor-reads' && /1 of 2 repeated read/.test(f.msg)));
   assert.match(render({ facts, findings }), /read guard blocked 4, passed on repeat 2/);
   const seen = new Set();

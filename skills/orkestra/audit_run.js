@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path'), os = require('os');
 const { encodeProjectDir, projectDirFor, latestSessions, sum } = require('./usage_sum.js');
 const { LIMIT: CTX_LIMIT } = require('../../hooks/handoff_guard.js');   // rule 1, same line as the hook
-const { MARK, callKey } = require('../../hooks/read_guard.js');
+const { MARK, PASS_MINUTES, callKey } = require('../../hooks/read_guard.js');
 const BOOT_CALLS = 3;              // the tool list and the skill arrive on the first calls: not growth
 const { extract: extractVerdict, check: checkVerdict } = require('./check_verdict.js');
 
@@ -346,19 +346,24 @@ function codexRollouts(first, last, home = os.homedir()) {
 
 // read_guard.js stops a costly read once; the same call again passes. Counted from the conductor's transcript:
 // ids = blocked calls (nothing was read), passed = repeats that went through, unexplained = passes with no
-// sentence from the conductor between the block and the repeat.
+// text at all from the conductor between the block and the repeat (whether a text is a good reason, only a
+// reader can tell).
 function guardedReads(entries, seen = new Set()) {
   const ids = new Set(), open = new Map(), calls = {}, out = { ids, passed: 0, unexplained: 0 };
   let said = 0;
   for (const e of entries) for (const c of content(e)) {
     if (e.type === 'assistant' && c.type === 'text' && (c.text || '').trim()) said++;
-    if (e.type === 'assistant' && c.type === 'tool_use') calls[c.id] = { key: callKey(c.name, c.input || {}), said };
+    if (e.type === 'assistant' && c.type === 'tool_use' && !(c.input || {}).run_in_background) calls[c.id] = { key: callKey(c.name, c.input || {}), said, ts: e.timestamp };
     if (e.type !== 'user' || c.type !== 'tool_result' || !calls[c.tool_use_id] || seen.has(c.tool_use_id)) continue;
     seen.add(c.tool_use_id);
-    const { key, said: before } = calls[c.tool_use_id];
-    const text = textOf(c.content);                               // a refusal, not a file or grep output that holds MARK
-    if (text.startsWith(MARK) || (c.is_error && text.slice(0, 300).includes(MARK))) { ids.add(c.tool_use_id); open.set(key, said); }
-    else if (open.has(key)) { out.passed++; if (before === open.get(key)) out.unexplained++; open.delete(key); }
+    const call = calls[c.tool_use_id], block = open.get(call.key);
+    // A refusal is an error result; a file or grep output that holds MARK is not.
+    if (c.is_error && textOf(c.content).slice(0, 300).includes(MARK)) { ids.add(c.tool_use_id); open.set(call.key, { said, ts: e.timestamp }); }
+    else if (block) {
+      open.delete(call.key);
+      if (mins(block.ts, call.ts) > PASS_MINUTES) continue;       // the guard had forgotten the block by then
+      out.passed++; if (call.said === block.said) out.unexplained++;
+    }
   }
   return out;
 }
@@ -513,7 +518,7 @@ function audit(proj, ids, opts = {}) {
   if (bgPar > 3) add('WARN', 'cpu', `${bgPar} background commands overlapped — check CPU load`);
   if (overCtx) add('WARN', 'conductor-context', `${overCtx} conductor calls above the ${CTX_LIMIT / 1000} K context limit (max ${Math.round(maxCtx / 1000)} K, grown ${Math.round(maxGrowth / 1000)} K) — a sub-session or a compaction was due`);
   if (images.length) add('WARN', 'conductor-reads', `conductor opened ${images.length} image(s) itself`);
-  if (readGuard.unexplained) add('WARN', 'conductor-reads', `${readGuard.unexplained} of ${readGuard.passed} repeated read(s) went past the read guard without a stated reason`);
+  if (readGuard.unexplained) add('WARN', 'conductor-reads', `${readGuard.unexplained} of ${readGuard.passed} repeated read(s) went past the read guard without a word of explanation`);
   if (shellCalls >= 20 && shellReads / shellCalls > 0.4) add('WARN', 'conductor-reads', `${shellReads} of ${shellCalls} conductor shell calls read files, logs or diffs — routine reads go to the verifier; reads a decision rests on are fine and noted on the board`);
   if (handoffsSaid && !handoffChecks) add('WARN', 'handoff', 'a handoff was announced but board_check.js --handoff never ran — the new session may lose context');
   if (polls > 5) add('WARN', 'polling', `background logs/outputs were read by hand ${polls} times (conductor or subagents) — start long runs in the background and wait for one completion notice`);

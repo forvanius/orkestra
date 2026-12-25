@@ -51,7 +51,9 @@ test('long source through the shell is stopped', () => {
     ['head -200 src/long.js', 200], ['head -n 150 src/long.js', 150], ['head --lines=90 src/long.js', 90], ['tail -n +100 src/long.js', 201], ['tail -120 src/long.js', 120],
     ["awk 'NR>=10 && NR<=200' src/long.js", 191], ["awk 'NR==1,NR==90 {print NR\": \"$0}' src/long.js", 90],
     ['cd src && cat long.js', 300], ['cat < src/long.js', 300], ['cat src/long.js 2>/dev/null | head -100', 100], ['cat src/long.js 2>&1', 300], ['cat src/long.js | cut -c1-900', 300],
-    ['ls; git status && cat "src/long.js"', 300],
+    ['ls; git status && cat "src/long.js"', 300], ["sed -n 'p' src/long.js", 300], ["sed -n '1,150p' -- src/long.js", 150], ['head -n 100 -- src/long.js', 100],
+    ["sed -n '1,200p;120q' src/long.js", 120], ["awk 'FNR<=50' src/long.js src/short.js", 100], ["sed -n '1,100p' src/short.js src/long.js", 100],
+    ['cat src/long.js || cat src/short.js; cat src/short.js', 380], ['cat src/long.js |\n  head -100', 100],
   ]) assert.match(g.bash(cmd) || 'passed', new RegExp(` ${n} lines of source`), cmd);
   for (const [cmd, n] of [
     ['Get-Content src/long.js', 300], ['gc -Path "src/long.js" -TotalCount 100', 100], ['Get-Content src/long.js -Tail 90 -Encoding utf8', 90],
@@ -67,9 +69,11 @@ test('free: narrow ranges, filtered output, and commands that do not print the f
     'cat src/long.js | grep foo', 'cat src/long.js | wc -l', 'cat src/long.js | head -20', 'cat src/long.js | cut -c1-40', "cat src/long.js | sed -n '5,20p'", 'grep -n foo src/long.js',
     'cat src/long.js > copy.js', 'sed -i s/a/b/ src/long.js', "sed -n '/foo/,/bar/p' src/long.js", 'echo "cat src/long.js"', "git commit -m 'cat src/long.js'",
     'cat missing.js', 'cat $FILE', 'cat src/*.js', 'for f in src/long.js; do cat $f; done', 'x=$(cat src/long.js)', "cat > new.js <<'EOF'\ncat src/long.js\nEOF",
+    'cat src/long.js |\n  grep foo', 'head -80 src/long.js || head -80 src/short.js', 'head -80 src/long.js ||\n head -80 src/short.js', 'cat src/short.js < src/long.js',
+    "sed -n '1,200p;40q' src/long.js", "sed -n '1,50p' src/long.js src/short.js", "awk 'NR<=50' src/long.js src/short.js", 'for f in a b; do\ncat src/long.js\ndone', 'if true\nthen\ncat src/long.js\nfi',
     'cd "$DIR" && cat src/long.js', '# cat src/long.js', 'cat "src/long.js', 'node src/long.js', '',
   ]) assert.strictEqual(g.bash(cmd), null, cmd);
-  for (const cmd of ['Get-Content src/long.js -TotalCount 40', 'Get-Content src/long.js | Select-String foo', '(Get-Content src/long.js).Count', '(gc src/long.js)[10..20]', 'gc src/long.js | Select-Object -First 30'])
+  for (const cmd of ['Get-Content src/long.js -TotalCount 40', 'Get-Content src/long.js | Select-String foo', '(Get-Content src/long.js).Count', '(gc src/long.js)[10..20]', 'Get-Content src/long.js |\n Select-String foo', 'gc src/long.js | Select-Object -First 30'])
     assert.strictEqual(g.ps(cmd), null, cmd);
   assert.strictEqual(g.bash('cat src/long.js', { tool_input: { command: 'cat src/long.js', run_in_background: true } }), null);
 });
@@ -134,6 +138,15 @@ test('several calls stopped at once each pass on their repeat', () => {
   const g = setup();
   for (const f of ['a.png', 'b.png', 'c.png']) assert.ok(g.read(f));
   for (const f of ['c.png', 'a.png', 'b.png']) assert.strictEqual(g.read(f), null, f);
+});
+
+test('one note is one pass: a twin that finds it taken is stopped, a locked file never locks out', t => {
+  const g = setup(), real = fs.unlinkSync, fail = code => () => { throw Object.assign(new Error(code), { code }); };
+  assert.ok(g.read('shot.png'));
+  t.mock.method(fs, 'unlinkSync', p => { real(p); fail('ENOENT')(); });
+  assert.ok(g.read('shot.png'));
+  t.mock.method(fs, 'unlinkSync', fail('EBUSY'));
+  assert.strictEqual(g.read('shot.png'), null);
 });
 
 test('no block it could not note: then a repeat could never pass', () => {

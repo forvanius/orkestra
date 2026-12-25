@@ -41,10 +41,11 @@ function countLines(file) {
 // --- shell -----------------------------------------------------------------------------------------------
 
 // Splits a command into pipelines of stages: [[{ args: [{ t, dyn }], out }]]. dyn = holds a variable or glob.
-// out = stdout goes to a file. Returns null for anything that needs a real shell to understand.
+// out = stdout goes to a file. What follows `||` is left out: it runs only when the first command failed.
+// Returns null for anything that needs a real shell to understand.
 function parse(cmd, ps) {
   const pipelines = [[]];
-  let stage = { args: [], out: false }, tok = null, redirect = null;
+  let stage = { args: [], out: false }, tok = null, redirect = null, piped = false, fallback = false;
   const add = (c, dyn) => { tok = tok || { t: '', dyn: false }; tok.t += c; if (dyn) tok.dyn = true; };
   const endTok = () => {
     if (!tok) return;
@@ -52,7 +53,7 @@ function parse(cmd, ps) {
     else if (!redirect) stage.args.push(tok);
     redirect = null; tok = null;
   };
-  const endStage = () => { endTok(); if (stage.args.length) pipelines[pipelines.length - 1].push(stage); stage = { args: [], out: false }; };
+  const endStage = () => { endTok(); if (stage.args.length && !fallback) pipelines[pipelines.length - 1].push(stage); stage = { args: [], out: false }; };
   const endPipeline = () => { endStage(); if (pipelines[pipelines.length - 1].length) pipelines.push([]); };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i], next = cmd[i + 1];
@@ -81,10 +82,12 @@ function parse(cmd, ps) {
       if (next === '>') i++;
       if (cmd[i + 1] === '&') { i++; while (/[\d-]/.test(cmd[i + 1] || '')) i++; } else redirect = 'out';
     } else if (c === '&' && next === '>') { endTok(); }
-    else if (c === '|' && next !== '|') { endStage(); if (next === '&') i++; }
-    else if (/[;&|\n]/.test(c)) { if (next === c) i++; endPipeline(); }
+    else if (c === '|' && next !== '|') { endStage(); piped = true; if (next === '&') i++; continue; }
+    else if (c === '\n' && !tok && !stage.args.length && (piped || fallback)) continue;   // `cat x |` goes on in the next line
+    else if (/[;&|\n]/.test(c)) { if (next === c) i++; endPipeline(); fallback = c === '|'; }
     else if (/\s/.test(c) || (ps && c === ',')) endTok();
     else add(c, /[$*?[\]]/.test(c));
+    if (tok) piped = false;
   }
   endPipeline();
   return pipelines.filter(p => p.length);
@@ -92,18 +95,20 @@ function parse(cmd, ps) {
 
 const inRange = (from, to, total) => Math.max(0, Math.min(to, total) - Math.max(from, 1) + 1);
 
-// `10,200p;250p` -> [[10,200],[250,250]]; null for a script that does anything else.
+// `10,200p;250p` -> [[10,200],[250,250]]; `40q` ends at line 40; null for a script that does anything else.
 function sedRanges(script) {
   const out = [];
+  let quit = Infinity;
   for (const part of script.split(/[;\n]/).map(s => s.trim()).filter(Boolean)) {
-    if (/^\d+q$/.test(part)) continue;
+    if (/^\d+q$/.test(part)) { quit = Math.min(quit, parseInt(part, 10)); continue; }
+    if (part === 'p') { out.push([1, Infinity]); continue; }
     const m = part.match(/^(\d+|\$)(?:\s*,\s*(\+?\d+|\$))?\s*p$/);
     if (!m) return null;
     if (m[1] === '$') { out.push([Infinity, Infinity]); continue; }
     const from = +m[1], to = m[2] === undefined ? from : m[2] === '$' ? Infinity : m[2][0] === '+' ? from + +m[2] : +m[2];
     out.push([from, to]);
   }
-  return out.length ? out : null;
+  return out.length ? out.map(([f, t]) => [f, Math.min(t, quit)]) : null;
 }
 
 function awkRanges(script) {
@@ -121,12 +126,13 @@ function awkRanges(script) {
   return [[from, to]];
 }
 
-// One command of a pipeline as { files, take }: take(lines) = how many of a file's lines it prints.
+// One command of a pipeline as { files, take, joined }: take(lines) = how many of a file's lines it prints;
+// joined = it numbers the lines of all its files as one text (sed, awk's NR).
 // null when it isn't a plain reader, so its output is something else than the file.
 function reader(stage, ps) {
   if (!stage.args.length || stage.args[0].dyn) return null;
   const name = path.basename(stage.args[0].t).toLowerCase().replace(/\.exe$/, '');
-  const args = stage.args.slice(1), files = [], ALL = n => n;
+  const args = stage.args.slice(1).filter(a => a.t !== '--'), files = [], ALL = n => n;
   const ranges = list => list && (n => list.reduce((a, [f, t]) => a + inRange(f === Infinity ? n : f, t, n), 0));
   if (ps && /^(get-content|gc|cat|type)$/.test(name)) {
     let take = ALL;
@@ -185,7 +191,7 @@ function reader(stage, ps) {
       else files.push(args[i]);
     }
     const take = quiet && script !== null && ranges(sedRanges(script));
-    return take ? { files, take } : null;
+    return take ? { files, take, joined: true } : null;
   }
   if (/^[gm]?awk$/.test(name)) {
     let script = null;
@@ -197,7 +203,7 @@ function reader(stage, ps) {
       else files.push(args[i]);
     }
     const take = script !== null && ranges(awkRanges(script));
-    return take ? { files, take } : null;
+    return take ? { files, take, joined: !/FNR/.test(script) } : null;
   }
   return null;
 }
@@ -205,7 +211,9 @@ function reader(stage, ps) {
 // Source lines a shell command would print: { lines, file } (file = the first one read).
 function shellLines(cmd, cwd, ps) {
   let lines = 0, file = null;
-  for (const stages of parse(cmd, ps) || []) {
+  const pipelines = parse(cmd, ps) || [];
+  if (pipelines.some(p => /^(for|foreach|while|until|if|case|switch|function)$/i.test(p[0].args[0].t))) return { lines, file };
+  for (const stages of pipelines) {
     const head = stages[0].args;
     if (/^(cd|pushd|set-location|sl|chdir)$/i.test(head[0].t)) {
       const to = head.slice(1).find(a => !/^-/.test(a.t));
@@ -214,12 +222,17 @@ function shellLines(cmd, cwd, ps) {
     }
     const read = stages.map(s => s.out ? null : reader(s, ps));
     if (read.some(r => !r) || read.slice(1).some(r => r.files.length)) continue;
-    let n = 0, first = null;
-    for (const f of read[0].files) {
+    // A command that names files ignores its input: `cat a.js < b.js` prints a.js.
+    const named = read[0].files.filter(f => !f.input), counts = [];
+    let first = null;
+    for (const f of named.length ? named : read[0].files.slice(-1)) {
       const p = !f.dyn && isSource(f.t) && resolve(f.t, cwd);
       if (!p || FREE.test(p)) continue;
-      try { n += read[0].take(countLines(p)); first = first || p; } catch {}
+      try { counts.push(countLines(p)); first = first || p; } catch {}
     }
+    const sum = list => list.reduce((a, b) => a + b, 0);
+    if (read[0].joined && named.length > 1 && counts.length < named.length) continue;   // where the source starts is unknown
+    let n = read[0].joined ? read[0].take(sum(counts)) : sum(counts.map(read[0].take));
     for (const r of read.slice(1)) n = r.take(n);
     if (n > 0) { lines += n; file = file || first; }
   }
@@ -277,7 +290,11 @@ function guard(input, dataDir, now = Date.now()) {
     const dir = path.join(dataDir, 'reads', safeId(input.session_id)), note = path.join(dir, callKey(input.tool_name, args));
     let at = NaN;
     try { at = Number(fs.readFileSync(note, 'utf8')); } catch {}
-    if (now - at <= PASS_MINUTES * 60_000) { try { fs.unlinkSync(note); } catch {} return null; }
+    if (now - at <= PASS_MINUTES * 60_000) {
+      // Whoever removes the note has the pass. Gone already: a parallel twin took it. Any other failure
+      // (a locked file) must not lock the conductor out.
+      try { fs.unlinkSync(note); return null; } catch (e) { if (e.code !== 'ENOENT') return null; }
+    }
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(note, String(now));
     return message(read);
