@@ -194,3 +194,25 @@ test('dispatch holds twice-revised parts for a decision and reports unreadable r
   assert.deepStrictEqual(unreadable.start, []);
   assert.deepStrictEqual(unreadable.needs_decision, [{ part: 'A', why: 'unreadable review' }]);
 });
+
+test('a part that must hear or watch is refused on a model that can not; everything else is left alone', () => {
+  const lane = (domain, model) => plan(['## Lane matrix', '| Part | parallel? | write surface | domain | risk | role | model | reviewer | acceptance (command) |', '|---|---|---|---|---|---|---|---|---|',
+    `| A | yes | a.txt | ${domain} | medium | r | ${model} | x | t |`, '', '## Parts', '| Part | owner | state (ready/running/in-review/blocked/merged) | files | acceptance | commit | evidence |', '|---|---|---|---|---|---|---|', '| A | x | ready | f | t |  |  |', ''].join('\n'));
+  for (const [domain, model] of [['research, needs: audio', 'sonnet'], ['research, needs: audio', 'gpt-6.3-astra'], ['needs: video', 'opus'], ['research, needs: audio, video', 'codex_model'], ['research, needs: video (tried), audio', 'gpt-x']]) {
+    const r = lane(domain, model);
+    assert.strictEqual(r.code, 1, `${domain} on ${model}`);
+    assert.match(r.conflicts.join(), /needs (audio|video) but is routed to .*capabilities\.md/);
+  }
+  for (const [domain, model] of [['research, needs: audio, video', 'gemini-4-neon-medium'], ['research, needs: video', 'gpt-6.3-astra'], ['data, needs: audio', 'script (ffmpeg)'], ['research, needs: audio (tried)', 'gpt-7'],
+    ['code', 'sonnet'], ['code (audio player)', 'sonnet'], ['design', 'opus']])
+    assert.deepStrictEqual(lane(domain, model).conflicts, [], `${domain} on ${model}`);
+});
+
+test('the scheduler refuses exactly what the capability table says a lane can not take in', () => {
+  const table = fs.readFileSync(path.join(__dirname, '../skills/orkestra/references/capabilities.md'), 'utf8').split('\n').filter(l => /^\| (Gemini|Codex|Claude)/.test(l)).map(l => l.split('|').map(c => c.trim()));
+  assert.strictEqual(table.length, 4);
+  for (const [, lane, , video, audio] of table) for (const [need, cell] of [['video', video], ['audio', audio]]) {
+    const md = `| Part | parallel? | write surface | domain | model |\n|---|---|---|---|---|\n| A | yes | a.txt | needs: ${need} | ${lane.split(/[ ,]/)[0]} |\n\n| Part | owner | state | files | acceptance | commit | evidence |\n|---|---|---|---|---|---|---|\n| A | x | ready | f | t |  |  |\n`;
+    assert.strictEqual(plan(md).conflicts.length, /^no\b/.test(cell) ? 1 : 0, `${lane}: ${need}`);
+  }
+});

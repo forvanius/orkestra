@@ -4,7 +4,7 @@
 //
 //   node next_parts.js <board.md>
 //
-// Exit: 0 = ok, 1 = a write-surface conflict, a risky part on a cheap model, a bad dependency, a deadlock or an unset working mode,
+// Exit: 0 = ok, 1 = a write-surface conflict, a risky part on a cheap model, a part whose model can't hear or watch what it needs, a bad dependency, a deadlock or an unset working mode,
 // 2 = no usable board. Output carries `mode` (auto / checkpoints / ask) so every run reminds the conductor how often to ask.
 // A glob counts as its folder, so `src/*.js` and `src/a.py` are reported as overlapping: fix by being exact.
 const fs = require('fs');
@@ -14,6 +14,10 @@ const { locateTable, cells } = require('./board_check.js');
 const MERGED = /^(merged|birleşti|birlesti)$/i, ACTIVE = /^(running|in-review|çalışıyor|calisiyor|incelemede)$/i;
 const READY = /^(ready|hazır|hazir)$/i, BLOCKED = /^(blocked|engelli)$/i;
 const LOW_RISK = /^(low|düşük|dusuk)\b/i, CHEAP_MODEL = /haiku|light|hafif/i;   // risk comes before cost
+// What a lane failed to perceive in the last trial (references/capabilities.md). Only known failures are refused:
+// a script, a human or a model not tried yet passes. `needs: audio (tried)` = a sample worked since, let it through.
+const CLAUDE = /claude|opus|sonnet|haiku|fable/i, CODEX = /codex|gpt/i;
+const CANNOT = { audio: [CLAUDE, CODEX], video: [CLAUDE] };
 const MODES = [['auto', /^(auto|otomatik)\b/i], ['checkpoints', /^(checkpoints?|kontrol noktalar[ıi]|kontrol)\b/i], ['ask', /^(ask|sor)\b/i]];
 
 // How often the user wants to be asked. undefined = the board has no Working mode section (a board from before 0.6.2);
@@ -35,19 +39,26 @@ function writePaths(surface) {
     .filter(file => /[/\\.]/.test(file) && !/^[/\\]+$/.test(file));   // a lone "/" between two paths is a separator, not the root
 }
 
+// `research, needs: audio, video (tried)` -> ['audio']: what the model must be able to take in.
+function needsOf(domain) {
+  const m = domain.match(/\bneeds\s*:\s*(.+)$/i);
+  if (!m) return [];
+  return Array.from(m[1].matchAll(/\b(audio|video)\b(\s*\(tried\))?/gi)).filter(x => !x[2]).map(x => x[1].toLowerCase());
+}
+
 function laneMatrix(text) {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].trim().startsWith('|')) continue;
     const head = cells(lines[i]).map(h => h.toLowerCase());
     const col = re => head.findIndex(h => re.test(h));
-    const c = { part: col(/^(part|parça|parca)/), parallel: col(/^(parallel|paralel)/), surface: col(/^(write surface|yazma)/), risk: col(/^risk/), model: col(/^model/) };
+    const c = { part: col(/^(part|parça|parca)/), parallel: col(/^(parallel|paralel)/), surface: col(/^(write surface|yazma)/), risk: col(/^risk/), model: col(/^model/), domain: col(/^(domain|alan)/) };
     if (c.part < 0 || c.parallel < 0 || c.surface < 0) continue;
     const rows = [];
     for (let j = i + 2; j < lines.length && lines[j].trim().startsWith('|'); j++) {
       const r = cells(lines[j]), m = (r[c.parallel] || '').match(/(?:after|sonra)\s*:?\s*(.+)$/i);
       rows.push({ part: r[c.part] || '', after: m ? m[1].split(/[,;\s]+/).filter(Boolean) : [], surface: writePaths(r[c.surface] || ''), surfaceText: r[c.surface] || '',
-        risk: c.risk >= 0 ? r[c.risk] || '' : null, model: c.model >= 0 ? r[c.model] || '' : '' });
+        risk: c.risk >= 0 ? r[c.risk] || '' : null, model: c.model >= 0 ? r[c.model] || '' : '', needs: needsOf(c.domain >= 0 ? r[c.domain] || '' : '') });
     }
     return rows;
   }
@@ -97,6 +108,7 @@ function plan(text, boardFile) {
     if (!(l.part in state)) errors.push(`part ${l.part} is in the lane matrix but not in the parts table`);
     if (l.risk === '') errors.push(`part ${l.part} has no risk level`);
     if (l.risk && !LOW_RISK.test(l.risk) && CHEAP_MODEL.test(l.model)) conflicts.push(`part ${l.part} is ${l.risk} risk but routed to ${l.model}: cheap models take low-risk parts only`);
+    for (const n of l.needs) if (CANNOT[n].some(re => re.test(l.model))) conflicts.push(`part ${l.part} needs ${n} but is routed to ${l.model}, which could not take it in: see references/capabilities.md`);
     for (const d of l.after) if (!byName[d]) errors.push(`part ${l.part} waits for unknown part ${d}`);
   }
   for (const r of table.rows) if (!byName[r.part]) errors.push(`part ${r.part} is in the parts table but not in the lane matrix`);

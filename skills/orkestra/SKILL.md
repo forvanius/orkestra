@@ -55,10 +55,13 @@ Risk first, then cost; the lane matrix records both. Every part is `low`, `mediu
 | Local debugging, hard multi-file changes, or acceptance that only runs outside the Codex sandbox (browser, engine, local Python) and will likely need more than one run-and-fix round | `orkestra:worker` (Sonnet) | It runs its own checks; on Codex each round is write → verifier → back to Codex |
 | Wide change, many files, or too long for a 25-minute worker | Codex `medium` | Costs no Claude quota and has no 2–3 agent limit |
 | Design: concepts, images, 2D/3D model or asset tuning (meshes, sprites, CAD, Blender), a new look | Codex `medium`, `codex_model_design` (empty → `codex_model`); designer `visual-check` | Strongest eye where looks are made |
+| Real-time 3D scene in code (Three.js/WebGL) | `orkestra:worker` with `model: "opus"`; a light or mobile scene → Codex, `codex_model_design` | The user's blind pick of six (`references/capabilities.md`) |
 | Simple visual work from an approved concept/spec (styling, layout polish, slides) | Codex `medium`, `codex_model`; designer `visual-check` | Codex has the better eye |
 | Hard architecture, or failed once on medium | Codex `high` (name why in `EFFORT:`) | Only escalate with a reason |
 
 **Domain before model.** Each part gets a domain (`code`, `design`, `debug`, `docs`, `data`, `research`) and goes to that specialist first; the table above then picks the model. `design` → `orkestra:designer` (read `${CLAUDE_SKILL_DIR}/references/design.md`); `debug` → Diagnosis, then a writer; `research` → `orkestra:researcher`.
+
+**Can the model perceive it?** Claude here hears no audio and opens no video; Codex sees video frames without sound; Gemini does both. A part that must hear or watch gets `needs: audio` / `needs: video` in its domain cell, and `next_parts.js` refuses a model that can't. Read `${CLAUDE_SKILL_DIR}/references/capabilities.md` for such a part, a Three.js scene or fast C++.
 
 **The reviewer comes from the other vendor:** Codex wrote it → `orkestra:reviewer`; a Claude agent wrote it → Codex read-only.
 
@@ -72,7 +75,7 @@ Read `${CLAUDE_SKILL_DIR}/references/roles.md` for role boundaries, Codex brief 
 | Codex writer | `codex exec -m ${user_config.codex_model} -c model_reasoning_effort=medium -s workspace-write - < brief.txt` (cwd = worktree); mechanical/design parts use `codex_model_light`/`codex_model_design` | Parts Routing gives to Codex. Effort is `medium` unless the brief's `EFFORT:` line names why it needs `high`. Doesn't commit or run tools the sandbox can't. |
 | Verifier | `subagent_type: "orkestra:verifier"` (Haiku) | Import, run short deterministic checks and commit Codex work if permitted. Long runs go to the conductor. Visual approval goes to the designer. |
 | Worker | `subagent_type: "orkestra:worker"` (Sonnet or Haiku) | Sonnet for local debugging or hard multi-file work, Haiku for mechanical parts. |
-| Specialist | the conductor | Worker came back REVISE twice or no root cause: the worker stops and reports, the conductor diagnoses and writes a new brief. Never spawn your strongest model as a subagent. |
+| Specialist | the conductor | Worker came back REVISE twice or no root cause: the worker stops and reports, the conductor diagnoses and writes a new brief. Never spawn your strongest model as a subagent, except for the 3D scene row in Routing. |
 | Independent reviewer | Codex wrote it: `subagent_type: "orkestra:reviewer"`, brief = the review template + the result file path. Claude wrote it: `codex exec -m ${user_config.codex_model} -c model_reasoning_effort=medium -s read-only --output-schema "${CLAUDE_SKILL_DIR}/review-schema.json" -o review-<part>.json` | **Before every merge of a part that wrote code — no exceptions.** Critical/wide diff → both, Codex on `high`, its file `review-<part>-codex.json`. |
 | Diagnosis | Codex read-only, effort medium | "Why?" questions; patch proposal in JSON, someone else applies it. Never apply it blindly. |
 | Simple classification | a script (node/python/git) | Script first; verifier if that's not enough. |

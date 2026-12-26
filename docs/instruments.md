@@ -18,7 +18,7 @@ The gate enforces the schema and forces REVISE when `goodhart` or `spec` is non-
 |---|---|---|---|---|
 | Codex CLI | `-s workspace-write` | `-s read-only` | `--output-schema` (enforced) | **yes** — the measured runs |
 | Claude Code (`claude -p`) | `--permission-mode acceptEdits` + `--allowedTools` | `--permission-mode plan` | `--json-schema` | flags checked against `claude --help` (2.1.200); a live call not yet run |
-| Antigravity CLI (`agy`) | not tried | `--mode plan` | `--json-schema` (file path) + `--output-format json` → `structured_output` | **run on 2026-11-13 (1.5.7, free tier, Gemini 3.8 Flash): not usable as a reviewer yet** — see below |
+| Antigravity CLI (`agy`) | `--mode accept-edits`: two one-file trials (1.6.4) | `--mode plan` | `--json-schema` (file path) + `--output-format json` → `structured_output` | **run on 2026-11-13 (1.5.7, free tier, Gemini 3.8 Flash): not usable as a reviewer yet** — see below |
 | Gemini CLI | `--approval-mode auto_edit` (+ `--sandbox`) | `--approval-mode plan` | none — JSON in `response`, parsed by the gate | from the official docs (0.66); not run. Reported replaced by `agy` for consumer accounts (unconfirmed) |
 
 Please open an issue with a working (or failing) run for the unverified rows.
@@ -57,6 +57,13 @@ agy -p "Review as instructed in review.txt. Read files with your file-reading to
   --json-schema "<skill-dir>/review-schema.json" --print-timeout 300s > result.json
 node "<skill-dir>/check_verdict.js" result.json
 ```
+**Listening and watching** (1.6.4, Gemini 4 Neon, Carbon and Hydrogen, 2026-12-26: worked, 20–90 s, ~40–60 K tokens). Put the files in an otherwise empty folder, run there, and ask for `null` where it could not perceive something:
+```bash
+agy -p "Open clip.mp4 with your file-reading tool, watch and listen. <questions>. Run no shell commands. Answer null for anything you could not see or hear. Reply with ONLY this JSON: {...}" \
+  --mode plan --model <GEMINI_MODEL> --output-format json --print-timeout 280s < /dev/null > result.json
+```
+The answer is in `response`. An `ERROR` status that names content safety filters can be a false alarm: one harmless brief was blocked, and the same prompt went through on the second try.
+
 What one session of runs showed (1.5.7, free tier, 2026-11-13):
 - **Works:** `-p` runs once and exits; `--json-schema` returns a conforming object in `structured_output`, which the gate reads; on an 18-line file with three planted bugs it found all three, correct lines, in 101 s and ~55 K tokens.
 - **Trap — an empty answer that says SUCCESS:** headless mode cannot prompt for the shell permission, so a run that wanted a shell command returned `"status":"SUCCESS"` with an empty `response` and a `denied_actions` list. The gate rejects it (exit 2: no verdict), so never read the status field instead. Telling it to use the file-reading tool only fixed that run.

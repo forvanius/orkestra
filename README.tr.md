@@ -2,7 +2,7 @@
 
 İşi birkaç ajana bölen, her değişikliği başka bir firmanın modeline inceleten ve değişikliğin birleşip birleşmeyeceğine bir modelin değil bir betiğin karar verdiği bir Claude Code eklentisi.
 
-[English](README.md) · MIT · `0.6.8` · test takımı Linux, macOS ve Windows'ta geçiyor
+[English](README.md) · MIT · `0.6.9` · test takımı Linux, macOS ve Windows'ta geçiyor
 
 Bir **şef** planlar ve karar verir. **Yazıcıların** her biri kendi dosyalarının sahibidir. **Diğer firmadan bir inceleyici** (Claude'un işini Codex, Codex'in işini Claude) hata arar. Küçük bir **doğrulayıcı** testleri çalıştırır. Bir ajanın "bitti"si, ancak çalıştırdığı komutlar ve çıkış kodlarıyla birlikte sayılır.
 
@@ -140,6 +140,8 @@ Panoda bir parçanın kanıtı şöyle görünür:
 
 **Neden bir dosyayı açmayı reddetti?** Orkestra oturumunda şef görsel açmaz ve tek çağrıda 80 satırdan fazla kaynak kodu okumaz, çünkü sonraki her çağrı bunları yeniden okur. Bir hook çağrıyı durdurur ve onun yerine kimin bakacağını söyler. Ajanlar ve orkestra yüklenmemiş oturumlar etkilenmez. Bir karar o okumaya dayanıyorsa şef nedenini söyleyip çağrıyı tekrarlar ve çağrı bir kez geçer; `audit_run.js` bunları sayar.
 
+**Hangi modelin neyi yapabildiğini biliyor mu?** Kısmen. Ses dinlemesi ya da video izlemesi gereken parça bunu panoda belirtir; zamanlayıcı, denememizde bunu yapamayan modeli reddeder. Three.js sahneleri ve hızlı C++ için yönlendirme küçük, tarihli bir karşılaştırmaya dayanır: [capabilities.md](skills/orkestra/references/capabilities.md). Her modelle tek deneme yapıldı; bu bir ilk işaret, sıralama değil.
+
 **Hangi diller?** Beceri İngilizce yazılmıştır; şef sizinle sizin dilinizde konuşur. Panolar İngilizce ya da Türkçe başlık kullanabilir.
 
 ## Daha fazlası
@@ -151,7 +153,7 @@ Panoda bir parçanın kanıtı şöyle görünür:
 
 ## Durum
 
-`0.6.8`. Danışma ve keşif yalnızca design note, 5+ parça ya da yüksek riskli bir parça olan işlerde çalışır; `audit_run.js` her inceleyici firmanın kaç REVISE ve blocker çıkardığını gösterir. Repo dışındaki bir şeye dayanan büyük bir iş keşifle başlar: zaten yapılmış mı, başkaları nasıl yapıyor, ne güncel; tarihli kaynaklar ve panoda yazmak-ya-da-hazırını-kullanmak kararı. Varsayılan yazıcı Codex. Sonnet yerel hata ayıklamayı ve zor çok dosyalı değişiklikleri, Haiku kısa kontrolleri üstlenir. Arka plandaki işler tamamlanınca tek bildirim gelir. Yönü siz belirlersiniz, kararları onaylarsınız ve kararlaştırılan gerçek kullanım testi için kısa bir deneme notu alırsınız. Kontrol noktalarında `usage_sum.js --here --budget <pano>` Claude ve şefin okumalarını ve geçen süreyi planla karşılaştırır. `guarded.js quota` Claude'un beş saatlik kullanımını tahmin eder.
+`0.6.9`. Danışma ve keşif yalnızca design note, 5+ parça ya da yüksek riskli bir parça olan işlerde çalışır; `audit_run.js` her inceleyici firmanın kaç REVISE ve blocker çıkardığını gösterir. Repo dışındaki bir şeye dayanan büyük bir iş keşifle başlar: zaten yapılmış mı, başkaları nasıl yapıyor, ne güncel; tarihli kaynaklar ve panoda yazmak-ya-da-hazırını-kullanmak kararı. Varsayılan yazıcı Codex. Sonnet yerel hata ayıklamayı ve zor çok dosyalı değişiklikleri, Haiku kısa kontrolleri üstlenir. Arka plandaki işler tamamlanınca tek bildirim gelir. Yönü siz belirlersiniz, kararları onaylarsınız ve kararlaştırılan gerçek kullanım testi için kısa bir deneme notu alırsınız. Kontrol noktalarında `usage_sum.js --here --budget <pano>` Claude ve şefin okumalarını ve geçen süreyi planla karşılaştırır. `guarded.js quota` Claude'un beş saatlik kullanımını tahmin eder.
 
 Ekim 2026'dan beri yazarın projelerinde kullanılıyor. Birleştirme kapısı (commit'e bağlı onay, yüksek riskli parçalar için iki inceleme, kırmızı kontrol) biri ilgisiz bir projede olmak üzere beş pilot işte çalıştı. Issue'larınız ve kendi rakamlarınız (çağrılar, rol başına okumalar, bulunan hatalar) memnuniyetle karşılanır.
 

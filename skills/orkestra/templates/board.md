@@ -39,7 +39,7 @@ Discovery: `ran (research.txt[, research-codex.txt])` or `skipped — <reason>`.
 |---|---|---|---|---|---|---|---|---|
 | A |  |  |  |  |  |  |  |  |
 
-Domain is code, design, debug, docs, data or research; design parts go to `orkestra:designer` (concept / spec / visual-check), research to `orkestra:researcher` (result: `research.txt` next to this board). Risk is low, medium or high; Haiku and the light Codex model take low-risk parts only.
+Domain is code, design, debug, docs, data or research; design parts go to `orkestra:designer` (concept / spec / visual-check), research to `orkestra:researcher` (result: `research.txt` next to this board). Risk is low, medium or high; Haiku and the light Codex model take low-risk parts only. A part that must hear audio or watch video adds `needs: audio` / `needs: video` after its domain.
 
 ## Consultation (design note, 5+ parts or a high-risk part — before any brief)
 - Consultation skipped (reason):
