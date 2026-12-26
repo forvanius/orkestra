@@ -7,12 +7,15 @@ Two different questions. **Can it?** is a gate: a model that can't hear returns 
 |---|---|---|---|
 | Gemini 4 Neon, Carbon, Hydrogen (`agy` 1.6.4) | yes | yes, with its sound | yes: speech word for word, number and pitch of tones |
 | Gemini Helium (`agy` 1.6.4) | yes | yes, with its sound | speech yes; miscounted tones, no pitch |
-| Codex `gpt-6.3-astra`, `gpt-6.2-sol` (CLI 0.170) | yes | frames only, no sound | no (`gpt-6.3-astra` lists audio input, but the CLI gave it nothing) |
+| Codex `gpt-6.3-astra` (CLI 0.180) | yes | yes, with its sound | yes: speech word for word, number and pitch of tones; MP4 or WebM only |
+| Codex `gpt-6.2-sol` (CLI 0.170) | yes | frames only, no sound | no; its model list has no audio input in 0.180 either |
 | Claude Opus, Sonnet, Haiku in Claude Code | yes | no: Read refuses the file | no: Read refuses the file |
 
+- **Order for audio, and for video whose sound matters:** Gemini first. No Gemini (not installed, not logged in, quota gone, blocked) → Codex `gpt-6.3-astra`. Neither → stop and ask the user. A silent video can go to either.
+- Codex needs CLI 0.180 or newer: 0.170 threw the sound away and told the model "audio content omitted because you do not support audio input". It opens MP4 and WebM, not WAV: wrap a sound file first (`docs/instruments.md`).
 - Write the need in the part's domain cell: `research, needs: audio` or `needs: video` (`needs: audio, video` when the sound of a video matters). `next_parts.js` refuses a model that failed here. If a newer model or CLI passes a small sample, write `needs: audio (tried)` and update the table.
 - No lane that can → say what a detour loses before taking it: `ffmpeg` frames lose sound and fast events between frames; a transcript loses tone, music and timing.
-- Gemini reads the files on Google's side. Ask the user before sending a client's or a private recording. Recipe: `docs/instruments.md`.
+- The files go to Google or OpenAI. Ask the user before sending a client's or a private recording. Recipes: `docs/instruments.md`.
 - **Making** audio, images or video was not tried here, and it can cost credits: ask first, every batch.
 
 ## Who did best on the same brief

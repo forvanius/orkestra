@@ -14,10 +14,11 @@ const { locateTable, cells } = require('./board_check.js');
 const MERGED = /^(merged|birleşti|birlesti)$/i, ACTIVE = /^(running|in-review|çalışıyor|calisiyor|incelemede)$/i;
 const READY = /^(ready|hazır|hazir)$/i, BLOCKED = /^(blocked|engelli)$/i;
 const LOW_RISK = /^(low|düşük|dusuk)\b/i, CHEAP_MODEL = /haiku|light|hafif/i;   // risk comes before cost
-// What a lane failed to perceive in the last trial (references/capabilities.md). Only known failures are refused:
-// a script, a human or a model not tried yet passes. `needs: audio (tried)` = a sample worked since, let it through.
-const CLAUDE = /claude|opus|sonnet|haiku|fable/i, CODEX = /codex|gpt/i;
-const CANNOT = { audio: [CLAUDE, CODEX], video: [CLAUDE] };
+// What a lane failed to perceive in the last trial (references/capabilities.md). A script, a human or another
+// vendor passes. Of the Codex models only one hears, so the cell must name it.
+// `needs: audio (tried)` = a sample worked since with this model, let it through.
+const CLAUDE = /claude|opus|sonnet|haiku|fable/i, DEAF_CODEX = /^(?!.*gpt-6\.3-astra).*(?:codex|gpt)/i;
+const CANNOT = { audio: [CLAUDE, DEAF_CODEX], video: [CLAUDE] };
 const MODES = [['auto', /^(auto|otomatik)\b/i], ['checkpoints', /^(checkpoints?|kontrol noktalar[ıi]|kontrol)\b/i], ['ask', /^(ask|sor)\b/i]];
 
 // How often the user wants to be asked. undefined = the board has no Working mode section (a board from before 0.6.2);
@@ -108,7 +109,7 @@ function plan(text, boardFile) {
     if (!(l.part in state)) errors.push(`part ${l.part} is in the lane matrix but not in the parts table`);
     if (l.risk === '') errors.push(`part ${l.part} has no risk level`);
     if (l.risk && !LOW_RISK.test(l.risk) && CHEAP_MODEL.test(l.model)) conflicts.push(`part ${l.part} is ${l.risk} risk but routed to ${l.model}: cheap models take low-risk parts only`);
-    for (const n of l.needs) if (CANNOT[n].some(re => re.test(l.model))) conflicts.push(`part ${l.part} needs ${n} but is routed to ${l.model}, which could not take it in: see references/capabilities.md`);
+    for (const n of l.needs) if (CANNOT[n].some(re => re.test(l.model))) conflicts.push(`part ${l.part} needs ${n} but is routed to ${l.model}, which can't take it in or isn't known to: see references/capabilities.md`);
     for (const d of l.after) if (!byName[d]) errors.push(`part ${l.part} waits for unknown part ${d}`);
   }
   for (const r of table.rows) if (!byName[r.part]) errors.push(`part ${r.part} is in the parts table but not in the lane matrix`);

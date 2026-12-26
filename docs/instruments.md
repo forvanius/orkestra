@@ -64,6 +64,13 @@ agy -p "Open clip.mp4 with your file-reading tool, watch and listen. <questions>
 ```
 The answer is in `response`. An `ERROR` status that names content safety filters can be a false alarm: one harmless brief was blocked, and the same prompt went through on the second try.
 
+**When there is no Gemini: Codex `gpt-6.3-astra`** (CLI 0.180, 2026-12-26: same questions, all correct, 29 s). Older CLIs drop the sound. Its viewer takes MP4 and WebM only, so wrap a sound file:
+```bash
+ffmpeg -f lavfi -i color=c=gray:s=320x240:r=10 -i sound.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac sound.mp4
+codex exec -m gpt-6.3-astra -c model_reasoning_effort=medium -s read-only --skip-git-repo-check -o result.json - < questions.txt
+```
+Write in the questions: "use the video_understanding tool and ask for the audio as well as the frames; answer null for anything you could not hear".
+
 What one session of runs showed (1.5.7, free tier, 2026-11-13):
 - **Works:** `-p` runs once and exits; `--json-schema` returns a conforming object in `structured_output`, which the gate reads; on an 18-line file with three planted bugs it found all three, correct lines, in 101 s and ~55 K tokens.
 - **Trap — an empty answer that says SUCCESS:** headless mode cannot prompt for the shell permission, so a run that wanted a shell command returned `"status":"SUCCESS"` with an empty `response` and a `denied_actions` list. The gate rejects it (exit 2: no verdict), so never read the status field instead. Telling it to use the file-reading tool only fixed that run.

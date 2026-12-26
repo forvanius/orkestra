@@ -61,7 +61,7 @@ Risk first, then cost; the lane matrix records both. Every part is `low`, `mediu
 
 **Domain before model.** Each part gets a domain (`code`, `design`, `debug`, `docs`, `data`, `research`) and goes to that specialist first; the table above then picks the model. `design` → `orkestra:designer` (read `${CLAUDE_SKILL_DIR}/references/design.md`); `debug` → Diagnosis, then a writer; `research` → `orkestra:researcher`.
 
-**Can the model perceive it?** Claude here hears no audio and opens no video; Codex sees video frames without sound; Gemini does both. A part that must hear or watch gets `needs: audio` / `needs: video` in its domain cell, and `next_parts.js` refuses a model that can't. Read `${CLAUDE_SKILL_DIR}/references/capabilities.md` for such a part, a Three.js scene or fast C++.
+**Can the model perceive it?** Claude here hears no audio and opens no video. Audio, or a video with sound → Gemini; no Gemini → Codex `gpt-6.3-astra`; neither → ask the user. A part that must hear or watch gets `needs: audio` / `needs: video` in its domain cell, and `next_parts.js` refuses a model that can't. Read `${CLAUDE_SKILL_DIR}/references/capabilities.md` for such a part, a Three.js scene or fast C++.
 
 **The reviewer comes from the other vendor:** Codex wrote it → `orkestra:reviewer`; a Claude agent wrote it → Codex read-only.
 
